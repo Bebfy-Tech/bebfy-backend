@@ -83,3 +83,15 @@ jobs:
         run: |
           npm run dev:create-test-company
           npm run dev:create-test-company
+      - name: Verify backup and restore in disposable PostgreSQL
+        env:
+          PGHOST: 127.0.0.1
+          PGPORT: '5432'
+          PGUSER: bebfy_test
+          PGPASSWORD: test-only-password
+          PGDATABASE: bebfy_test
+        run: |
+          pg_dump --version
+          pg_restore --version
+          psql --version
+          node scripts/test-backup-restore.mjs
