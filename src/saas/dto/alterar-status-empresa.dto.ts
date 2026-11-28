@@ -1,4 +1,4 @@
-import { IsEnum, IsNotEmpty } from 'class-validator';
+import { IsEnum, IsNotEmpty, IsOptional, IsString, MaxLength } from 'class-validator';
 import { StatusEmpresa } from '@prisma/client';
 
 export class AlterarStatusEmpresaDto {
@@ -7,4 +7,8 @@ export class AlterarStatusEmpresaDto {
   })
   @IsNotEmpty({ message: 'O status da empresa é obrigatório.' })
   status: StatusEmpresa;
+  @IsOptional()
+  @IsString()
+  @MaxLength(500)
+  motivo?:string;
 }

@@ -838,14 +838,15 @@ export class SaasService {
     },{isolationLevel:Prisma.TransactionIsolationLevel.RepeatableRead});
   }
 
-  async alterarStatusEmpresa(id: number, status: StatusEmpresa, operadorId?:string) {
+  async alterarStatusEmpresa(id: number, status: StatusEmpresa, operadorId?:string, motivo?:string) {
     return this.prisma.$transaction(async tx=>{
       await tx.$queryRaw`SELECT id FROM empresas WHERE id=${id} FOR UPDATE`;
       const atual=await tx.empresa.findUnique({where:{id}});
       if(!atual)throw new NotFoundException('Distribuidora não encontrada.');
       if(atual.status===status)return atual;
+      if(status==='CANCELADA'&&(!motivo||motivo.trim().length<8||motivo.length>500))throw new BadRequestException('Informe o motivo do cancelamento (8 a 500 caracteres).');
       const empresa=await tx.empresa.update({where:{id},data:{status,...(status==='EM_TESTE'?{testeAte:new Date(Date.now()+14*86400000)}:{})}});
-      if(operadorId)await tx.saasFinanceiroEvento.create({data:{empresaId:id,operadorId,acao:'ASSINATURA_STATUS_ALTERADO',descricao:atual.status+' → '+status}});
+      if(operadorId)await tx.saasFinanceiroEvento.create({data:{empresaId:id,operadorId,acao:'ASSINATURA_STATUS_ALTERADO',descricao:atual.status+' → '+status+(motivo?.trim()?' · '+motivo.trim():'')}});
       return empresa;
     });
   }

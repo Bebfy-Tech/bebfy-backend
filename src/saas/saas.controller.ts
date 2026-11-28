@@ -262,7 +262,7 @@ export class SaasController {
     @Body() dto: AlterarStatusEmpresaDto,
     @Req() req:any,
   ) {
-    return this.saasService.alterarStatusEmpresa(id, dto.status,req.saasUser.id);
+    return this.saasService.alterarStatusEmpresa(id, dto.status,req.saasUser.id,dto.motivo);
   }
 
   @UseGuards(SaasPermissionGuard('EMPRESAS'))

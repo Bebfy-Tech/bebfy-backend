@@ -40,7 +40,12 @@ export class ExperienciaController {
   const alertas=await this.alertas(empresaId,req.user.cargo);
   const lidas=await this.prisma.logAuditoria.findMany({where:{empresaId,usuarioId:req.user.id,acao:'NOTIFICACAO_LIDA',entidade:'Notificacao',entidadeId:{in:alertas.map(a=>a.id)}},select:{entidadeId:true}});
   const ids=new Set(lidas.map(l=>l.entidadeId));
+  if(alertas.length)await this.prisma.notificacaoHistorico.createMany({data:alertas.map(a=>({empresaId,usuarioId:req.user.id,chave:a.id,categoria:a.categoria,titulo:a.titulo,mensagem:a.mensagem,quantidade:a.quantidade,rota:a.rota,lidaEm:ids.has(a.id)?new Date():null})),skipDuplicates:true});
   return alertas.map(a=>({...a,lida:ids.has(a.id)}));
+ }
+ @Get('notificacoes/historico')
+ async historico(@CurrentTenant() empresaId:number,@Req() req:any){
+  return this.prisma.notificacaoHistorico.findMany({where:{empresaId,usuarioId:req.user.id,...(!gestor(req.user.cargo)?{categoria:'Comunicados'}:{})},orderBy:[{registradoEm:'desc'},{chave:'desc'}],take:100});
  }
  @Post('notificacoes/ler')
  async ler(@CurrentTenant() empresaId:number,@Req() req:any,@Body() body:unknown){
@@ -50,7 +55,8 @@ export class ExperienciaController {
   await this.prisma.$transaction(async tx=>{
    for(const id of ids){
     const where={empresaId,usuarioId:req.user.id,acao:'NOTIFICACAO_LIDA',entidade:'Notificacao',entidadeId:id};
-    if(!await tx.logAuditoria.findFirst({where,select:{id:true}}))await tx.logAuditoria.create({data:where});
+    const atual=await tx.notificacaoHistorico.updateMany({where:{empresaId,usuarioId:req.user.id,chave:id,lidaEm:null},data:{lidaEm:new Date()}});
+    if(atual.count&&!await tx.logAuditoria.findFirst({where,select:{id:true}}))await tx.logAuditoria.create({data:where});
    }
   });
   return {ok:true};

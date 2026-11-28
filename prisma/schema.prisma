@@ -1388,3 +1388,19 @@ model LogoComprovante {
  atualizadoEm DateTime @updatedAt
  @@map("logos_comprovantes")
 }
+
+model NotificacaoHistorico {
+ empresaId Int
+ usuarioId String
+ chave String
+ categoria String
+ titulo String
+ mensagem String?
+ quantidade Int?
+ rota String?
+ registradoEm DateTime @default(now())
+ lidaEm DateTime?
+ @@id([empresaId,usuarioId,chave])
+ @@index([empresaId,usuarioId,registradoEm])
+ @@map("notificacoes_historico")
+}
