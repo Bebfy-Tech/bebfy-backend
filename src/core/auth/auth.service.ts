@@ -1,3 +1,4 @@
+import { testeExpirado } from './teste-acesso';
 import {
   BadRequestException, ConflictException, Injectable, Logger, ServiceUnavailableException, UnauthorizedException,
 } from '@nestjs/common';
@@ -83,6 +84,7 @@ export class AuthService {
       throw new UnauthorizedException('Empresa inativa.');
     }
 
+    if (testeExpirado(usuario.funcionario.empresa)) throw new UnauthorizedException('Período de teste encerrado. Contate o Bebfy.');
     if (usuario.primeiroAcesso) {
       // Short-lived purpose-scoped token cannot access JwtAuthGuard or tenant data.
       return {
@@ -227,7 +229,7 @@ export class AuthService {
     });
     if (!usuario || !usuario.ativo || !usuario.funcionario.ativo ||
         usuario.funcionario.empresaId !== payload.empresaId || !usuario.primeiroAcesso ||
-        !['ATIVA', 'EM_TESTE'].includes(usuario.funcionario.empresa.status) ||
+        !['ATIVA', 'EM_TESTE'].includes(usuario.funcionario.empresa.status) || testeExpirado(usuario.funcionario.empresa) ||
         (usuario.funcionario.empresa.inadimplente&&(!usuario.funcionario.empresa.liberacaoFinanceiraAte||usuario.funcionario.empresa.liberacaoFinanceiraAte.getTime()<=Date.now())) ||
         Buffer.byteLength(dto.senhaAtual,'utf8')>72 || !await bcrypt.compare(dto.senhaAtual, usuario.senha)) {
       throw new UnauthorizedException('Credenciais de primeiro acesso inválidas.');

@@ -228,6 +228,12 @@ export class SaasController {
   }
 
   @UseGuards(SaasPermissionGuard('EMPRESAS'))
+  @Post('empresas/:id/teste')
+  definirPrazoTeste(@Param('id',ParseIntPipe) id:number,@Req() req:any,@Body() body:{dias:number;motivo:string}){
+    return this.saasService.definirPrazoTeste(id,req.saasUser.id,body?.dias,body?.motivo);
+  }
+
+  @UseGuards(SaasPermissionGuard('EMPRESAS'))
   @Patch('empresas/:id/status')
   alterarStatusEmpresa(
     @Param('id', ParseIntPipe) id: number,

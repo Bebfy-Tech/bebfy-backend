@@ -88,6 +88,7 @@ export class SaasService {
           slug: subdominio,
           planoId: dto.planoId,
           status: StatusEmpresa.EM_TESTE,
+          testeAte: new Date(Date.now()+14*86400000),
         },
       });
       await inicializarCadastros(tx,empresa.id);
@@ -351,7 +352,7 @@ export class SaasService {
       const total=await tx.empresa.count({where});
       const atual=Math.min(pagina,Math.max(1,Math.ceil(total/limite)));
       const itens=await tx.empresa.findMany({where,orderBy,skip:(atual-1)*limite,take:limite,select:{
-        id:true,nomeFantasia:true,razaoSocial:true,cnpj:true,slug:true,subdominio:true,status:true,inadimplente:true,liberacaoFinanceiraAte:true,planoId:true,plano:true,modulosAtivos:true,criadoEm:true,
+        id:true,nomeFantasia:true,razaoSocial:true,cnpj:true,slug:true,subdominio:true,status:true,testeAte:true,inadimplente:true,liberacaoFinanceiraAte:true,planoId:true,plano:true,modulosAtivos:true,criadoEm:true,
         funcionarios:{where:{cargo:'PROPRIETARIO'},orderBy:[{ativo:'desc'},{criadoEm:'asc'},{id:'asc'}],take:1,select:{id:true,nome:true,usuario:{select:{email:true,ativo:true}}}},
         _count:{select:{funcionarios:true,produtos:true,vendas:true,clientes:true}}
       }});
@@ -759,12 +760,25 @@ export class SaasService {
     });
   }
 
+  async definirPrazoTeste(id:number, operadorId:string, dias:number, motivo:string) {
+    if(!Number.isInteger(dias)||dias<1||dias>90||typeof motivo!=='string'||motivo.trim().length<8||motivo.length>500)throw new BadRequestException('Informe 1 a 90 dias e justificativa de 8 a 500 caracteres.');
+    return this.prisma.$transaction(async tx=>{
+      await tx.$queryRaw`SELECT id FROM empresas WHERE id=${id} FOR UPDATE`;
+      const e=await tx.empresa.findUnique({where:{id}});
+      if(!e)throw new NotFoundException('Distribuidora não encontrada.');
+      if(e.status!=='EM_TESTE')throw new BadRequestException('A empresa deve estar em teste.');
+      const testeAte=new Date(Math.max(Date.now(),e.testeAte?.getTime()??0)+dias*86400000);
+      await tx.saasFinanceiroEvento.create({data:{empresaId:id,operadorId,acao:'PRORROGACAO_TESTE',descricao:testeAte.toISOString()+' · '+motivo.trim()}});
+      return tx.empresa.update({where:{id},data:{testeAte}});
+    });
+  }
+
   async alterarStatusEmpresa(id: number, status: StatusEmpresa) {
     await this.buscarEmpresaPorId(id);
 
     return this.prisma.empresa.update({
       where: { id },
-      data: { status },
+      data: { status, ...(status==='EM_TESTE'?{testeAte:new Date(Date.now()+14*86400000)}:{}) },
     });
   }
 

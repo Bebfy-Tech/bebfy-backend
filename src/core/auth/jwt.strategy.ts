@@ -1,3 +1,4 @@
+import { testeExpirado } from './teste-acesso';
 import { Injectable, UnauthorizedException } from '@nestjs/common';
 import { PassportStrategy } from '@nestjs/passport';
 import { ExtractJwt, Strategy } from 'passport-jwt';
@@ -41,6 +42,7 @@ export class JwtStrategy extends PassportStrategy(Strategy) {
                 subdominio: true,
                 slug: true,
                 status: true,
+                testeAte: true,
               inadimplente: true,
               liberacaoFinanceiraAte: true,
               },
@@ -60,6 +62,7 @@ export class JwtStrategy extends PassportStrategy(Strategy) {
       throw new UnauthorizedException('A empresa vinculada a este utilizador encontra-se inativa.');
     }
 
+    if (testeExpirado(usuario.funcionario.empresa)) throw new UnauthorizedException('Período de teste encerrado. Contate o Bebfy.');
     if (usuario.funcionario.empresa.inadimplente && (!usuario.funcionario.empresa.liberacaoFinanceiraAte || usuario.funcionario.empresa.liberacaoFinanceiraAte.getTime() <= Date.now())) {
       throw new UnauthorizedException('Acesso bloqueado por pendência financeira.');
     }

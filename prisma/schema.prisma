@@ -78,6 +78,7 @@ model Empresa {
   slug                 String                @unique
   subdominio           String?               @unique
   status               StatusEmpresa         @default(ATIVA)
+  testeAte             DateTime?
   inadimplente         Boolean               @default(false)
   liberacaoFinanceiraAte DateTime?
   historicoLiberacoes  SaasLiberacaoAcesso[]
