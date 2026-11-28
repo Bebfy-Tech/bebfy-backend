@@ -1,7 +1,7 @@
 # Backup e recuperação — Bebfy
 
 ## Rotina
-Instale Node.js 20+ e ferramentas cliente PostgreSQL compatíveis com o servidor. Configure PGHOST, PGPORT, PGUSER, PGDATABASE e autenticação PostgreSQL por arquivo pgpass privado. Não coloque senhas no repositório. Configure BEBFY_BACKUP_DIR como um diretório absoluto em armazenamento privado, criptografado e com acesso restrito. Em Windows, configure as ACLs do diretório explicitamente; em Linux, use permissões 0700.
+Instale Node.js 20+ e ferramentas cliente PostgreSQL da mesma versão principal do servidor (por exemplo PostgreSQL 16 com pg_dump, pg_restore e psql 16). O script verifica essa compatibilidade antes de executar. Backups anteriores sem a informação de versão no manifesto precisam ser gerados novamente. Configure PGHOST, PGPORT, PGUSER, PGDATABASE e autenticação PostgreSQL por arquivo pgpass privado. Não coloque senhas no repositório. Configure BEBFY_BACKUP_DIR como um diretório absoluto em armazenamento privado, criptografado e com acesso restrito. Em Windows, configure as ACLs do diretório explicitamente; em Linux, use permissões 0700.
 
 Execute `node scripts/backup-postgres.mjs`. O diretório final só é publicado depois que pg_dump, leitura do catálogo e cálculo SHA-256 terminarem. Diretórios .partial-* indicam execução incompleta e devem ser avaliados pelo responsável; o script não os apaga automaticamente.
 
