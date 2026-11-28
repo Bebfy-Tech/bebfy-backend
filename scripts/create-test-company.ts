@@ -1,5 +1,8 @@
 import { PrismaClient, StatusEmpresa, TipoPlano } from '@prisma/client';
 import * as bcrypt from 'bcrypt';
+import { MODULOS_PADRAO } from '../src/common/modulos/plano-modulos';
+import { inicializarCadastros } from '../src/financeiro/cadastros-padroes';
+import { inicializarUnidades } from '../src/produtos/unidades-medida';
 
 const prisma = new PrismaClient();
 const nome = 'bebfyBDteste';
@@ -49,7 +52,7 @@ async function main() {
     let plano = await tx.plano.findFirst({ where: { nome: 'Bebfy Teste' } });
     if (!plano) {
       plano = await tx.plano.create({
-        data: { nome: 'Bebfy Teste', tipo: TipoPlano.VAREJO_PRO, precoMensal: 99 },
+        data: { nome: 'Bebfy Teste', tipo: TipoPlano.VAREJO_PRO, precoMensal: 99, modulosPadrao: MODULOS_PADRAO.VAREJO_PRO },
       });
     }
     const empresa = await tx.empresa.create({
@@ -59,6 +62,8 @@ async function main() {
         status: StatusEmpresa.EM_TESTE,
       },
     });
+    await inicializarCadastros(tx,empresa.id);
+    await inicializarUnidades(tx,empresa.id);
     await tx.configGlobal.create({
       data: { empresaId: empresa.id, nomeEmpresa: nome, cnpj, telefone },
     });
