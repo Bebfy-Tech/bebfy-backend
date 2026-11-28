@@ -85,6 +85,7 @@ model Empresa {
   cobrancasSaas       SaasCobranca[]
   eventosFinanceiros  SaasFinanceiroEvento[]
   avisosSaas          SaasAviso[]
+  logoComprovante     LogoComprovante?
   anexosFinanceiros    SaasAnexoFinanceiro[]
   chamadosSuporte     SaasChamado[]
   configuracaoCobrancaSaas SaasConfiguracaoCobranca?
@@ -1377,4 +1378,13 @@ model SaasTermoAceite {
  @@id([termoId,empresaId,usuarioId])
  @@index([empresaId,usuarioId])
  @@map("saas_termos_aceites")
+}
+
+model LogoComprovante {
+ empresaId Int @id
+ empresa Empresa @relation(fields:[empresaId],references:[id],onDelete:Cascade)
+ jpeg Bytes?
+ exibir Boolean @default(false)
+ atualizadoEm DateTime @updatedAt
+ @@map("logos_comprovantes")
 }

@@ -24,6 +24,7 @@ export class ComprovanteService {
         where: { id: empresaId },
         select: {
           nomeFantasia: true,
+          logoComprovante: { select: { jpeg:true,exibir:true } },
           config: { select: { telefone: true, endereco: true, mensagemComprovante:true } },
         },
       }),
@@ -41,6 +42,7 @@ export class ComprovanteService {
         telefone: empresa.config?.telefone ?? null,
         endereco: empresa.config?.endereco ?? null,
         mensagem: empresa.config?.mensagemComprovante ?? null,
+        ...(empresa.logoComprovante?.exibir&&empresa.logoComprovante.jpeg?{logoBase64:Buffer.from(empresa.logoComprovante.jpeg).toString('base64')}:{}),
       },
       venda: {
         id: venda.id,
