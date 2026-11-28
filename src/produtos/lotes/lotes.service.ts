@@ -1,3 +1,4 @@
+import {travarProduto} from './rastreabilidade';
 import { BadRequestException, Injectable, NotFoundException } from '@nestjs/common';
 import { PrismaService } from '../../core/prisma/prisma.service';
 import { CreateLoteDto } from './dto/create-lote.dto';
@@ -18,6 +19,7 @@ export class LotesService {
 
     // 2. Cria o lote e atualiza o estoque do produto em transação atômica
     return this.prisma.$transaction(async (tx) => {
+      await travarProduto(tx,empresaId,createLoteDto.produtoId);
       const lote = await tx.loteProduto.create({
         data: {
           empresaId,
@@ -80,10 +82,12 @@ export class LotesService {
   }
 
   async remove(empresaId: number, id: number) {
-    const lote = await this.findOne(empresaId, id);
-    if(lote.itemRecebimentoId)throw new BadRequestException('Lote vinculado a compra. Não pode ser removido isoladamente.');
-
+    const anterior = await this.findOne(empresaId, id);
     return this.prisma.$transaction(async (tx) => {
+      await travarProduto(tx,empresaId,anterior.produtoId);
+      const lote=await tx.loteProduto.findFirst({where:{id,empresaId,produtoId:anterior.produtoId}});
+      if(!lote)throw new NotFoundException('Lote não encontrado.');
+      if(lote.itemRecebimentoId||await tx.itemVendaLote.count({where:{loteId:id}}))throw new BadRequestException('Lote com histórico de compra ou venda não pode ser removido. Utilize inventário ou ajuste de estoque.');
       const baixa = await tx.produto.updateMany({
         where: {
           id: lote.produtoId,

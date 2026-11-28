@@ -1,3 +1,4 @@
+import {travarProduto,baixarLotes} from '../lotes/rastreabilidade';
 import {
   Injectable,
   NotFoundException,
@@ -40,6 +41,10 @@ export class MovimentacoesEstoqueService {
 
     // 4. Executa a gravação e a atualização do estoque em uma transação atômica
     return this.prisma.$transaction(async (tx) => {
+      await travarProduto(tx,empresaId,createDto.produtoId);
+      const atual=await tx.produto.findFirst({where:{id:createDto.produtoId,empresaId}});
+      if(!atual)throw new NotFoundException('Produto indisponível.');
+      if(ehSaida)await baixarLotes(tx,empresaId,atual.id,atual.estoqueAtual,createDto.quantidade);
       const deltaEstoque = ehSaida
         ? -createDto.quantidade
         : createDto.quantidade;

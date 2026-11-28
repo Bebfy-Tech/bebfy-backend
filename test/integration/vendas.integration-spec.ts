@@ -108,6 +108,24 @@ describe('PDV em PostgreSQL: isolamento, concorrência e caixa', () => {
     expect(x.id).toBe(y.id);
   });
 
+  it('baixa lotes FEFO, bloqueia vencidos e estorna os lotes originais',async()=>{
+    const p=await prisma.produto.create({data:{empresaId,nome:'Produto FEFO',estoqueAtual:5,precoVendaVarejo:10}});
+    const [vencido,primeiro,segundo]=await Promise.all([
+      prisma.loteProduto.create({data:{empresaId,produtoId:p.id,numeroLote:'V',quantidade:1,dataVencimento:new Date('2000-01-01')}}),
+      prisma.loteProduto.create({data:{empresaId,produtoId:p.id,numeroLote:'A',quantidade:2,dataVencimento:new Date('2090-01-01')}}),
+      prisma.loteProduto.create({data:{empresaId,produtoId:p.id,numeroLote:'B',quantidade:2,dataVencimento:new Date('2091-01-01')}})]);
+    const dto={...venda(p.id),itens:[{produtoId:p.id,quantidade:3,precoUnitario:10}],pagamentos:[{formaPagamento:FormaPagamento.DINHEIRO,valor:30}]};
+    const registro=await vendas.create(empresaId,dto);
+    expect(registro?.id).toBeTruthy();
+    const q=async(id:number)=>(await prisma.loteProduto.findUniqueOrThrow({where:{id}})).quantidade;
+    expect(await q(vencido.id)).toBe(1);expect(await q(primeiro.id)).toBe(0);expect(await q(segundo.id)).toBe(1);
+    const detalhe=await vendas.findOne(empresaId,registro!.id);
+    expect(detalhe.itens[0].lotesBaixados).toEqual(expect.arrayContaining([expect.objectContaining({loteId:primeiro.id,quantidade:2}),expect.objectContaining({loteId:segundo.id,quantidade:1})]));
+    await expect(vendas.create(empresaId,{...dto,itens:[{produtoId:p.id,quantidade:2,precoUnitario:10}],pagamentos:[{formaPagamento:FormaPagamento.DINHEIRO,valor:20}]})).rejects.toThrow('lotes vencidos');
+    await vendas.cancelarVenda(empresaId,registro!.id);
+    expect(await q(primeiro.id)).toBe(2);expect(await q(segundo.id)).toBe(2);expect((await prisma.produto.findUniqueOrThrow({where:{id:p.id}})).estoqueAtual).toBe(5);
+  });
+
   it('congela o custo da venda mesmo após atualização do cadastro', async () => {
     const item = await prisma.itemVenda.findFirstOrThrow({where:{produtoId,venda:{empresaId}},include:{custoHistorico:true}});
     expect(item.custoHistorico?.custoUnitario.toString()).toBe('4.25');

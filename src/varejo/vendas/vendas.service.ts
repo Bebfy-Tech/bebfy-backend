@@ -1,3 +1,4 @@
+import {travarProduto,baixarLotes} from '../../produtos/lotes/rastreabilidade';
 import {iniciarOperacao} from '../../common/idempotencia';
 import { formasOperacionais, resolverPagamento } from '../../financeiro/pagamentos-operacionais';
 import { AtualizarEntregaDto } from './dto/delivery.dto';
@@ -212,6 +213,8 @@ export class VendasService {
       });
 
       if(createVendaDto.tipoEntrega===TipoEntrega.DELIVERY)await tx.eventoEntrega.create({data:{vendaId:venda.id,status:'PENDENTE',operadorId:createVendaDto.funcionarioId}});
+      // Deterministic product lock order across registers; all lot changes share the product lock.
+      for(const produtoId of [...new Set(createVendaDto.itens.map(i=>i.produtoId))].sort((a,b)=>a-b))await travarProduto(tx,empresaId,produtoId);
       for (const item of createVendaDto.itens) {
         const produto = await tx.produto.findFirst({where:{id:item.produtoId,empresaId,ativo:true}});
         if(!produto)throw new BadRequestException('Produto indisponível.');
@@ -232,6 +235,7 @@ export class VendasService {
           },
         });
 
+        await baixarLotes(tx,empresaId,produto.id,produto.estoqueAtual,unidadesParaAbater,itemGravado.id);
         const baixa = await tx.produto.updateMany({
           where: { id: item.produtoId, empresaId, ativo: true, estoqueAtual: { gte: unidadesParaAbater }, precoCusto:produto.precoCusto, retornavel:produto.retornavel,tipoVasilhameId:produto.tipoVasilhameId },
           data: { estoqueAtual: { decrement: unidadesParaAbater } },
@@ -381,7 +385,7 @@ export class VendasService {
     const venda = await this.prisma.venda.findFirst({
       where: { id, empresaId },
       include: {
-        itens: { include: { produto: true } },
+        itens: { include: { produto: true,lotesBaixados:true } },
         pagamentos: true,
         cliente: true,
         funcionario: true,
@@ -422,9 +426,13 @@ export class VendasService {
       if(Number(conciliado._sum.valor??0)>0)throw new BadRequestException('Estorne as conciliações financeiras antes de cancelar a venda.');
       if(venda.clienteId)await tx.cliente.updateMany({where:{id:venda.clienteId,empresaId},data:{atualizadoEm:new Date()}});
 
-      // 1. Devolve os produtos ao estoque e contabiliza cascos retornáveis
+      // 1. Devolve os produtos e os lotes efetivamente baixados; vendas legadas não inventam vínculos.
+      for(const produtoId of [...new Set(venda.itens.map(i=>i.produtoId))].sort((a,b)=>a-b))await travarProduto(tx,empresaId,produtoId);
       for (const item of venda.itens) {
         const unidades = item.unidadesEstoque ?? item.quantidade;
+        const baixas=await tx.itemVendaLote.findMany({where:{itemVendaId:item.id}});
+        if(baixas.reduce((sum,b)=>sum+b.quantidade,0)>unidades)throw new BadRequestException('Histórico de lotes inconsistente.');
+        for(const b of baixas){const r=await tx.loteProduto.updateMany({where:{id:b.loteId,empresaId,produtoId:item.produtoId},data:{quantidade:{increment:b.quantidade}}});if(!r.count)throw new BadRequestException('Lote original indisponível.');}
 
         await tx.produto.update({
           where: { id: item.produtoId },

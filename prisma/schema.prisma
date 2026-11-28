@@ -504,6 +504,21 @@ model LoteProduto {
   quantidade     Int
   dataVencimento DateTime?
   criadoEm       DateTime  @default(now())
+  vendas ItemVendaLote[]
+  @@index([empresaId,produtoId,dataVencimento,id])
+}
+
+model ItemVendaLote {
+  id String @id @default(uuid())
+  itemVendaId String
+  itemVenda ItemVenda @relation(fields:[itemVendaId],references:[id],onDelete:Cascade)
+  loteId Int
+  lote LoteProduto @relation(fields:[loteId],references:[id],onDelete:Restrict)
+  quantidade Int
+  numeroLote String?
+  dataVencimento DateTime?
+  @@unique([itemVendaId,loteId])
+  @@index([loteId])
 }
 
 enum TipoHistoricoPreco {
@@ -824,6 +839,7 @@ model ItemVenda {
   precoTotal    Decimal
   unidadesEstoque Int?      // Quantidade real de unidades abatidas (fardos inclusos)
   custoHistorico ItemVendaCusto?
+  lotesBaixados ItemVendaLote[]
   criadoEm      DateTime @default(now())
 }
 
