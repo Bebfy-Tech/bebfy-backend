@@ -259,7 +259,7 @@ export class SaasService {
       where: { id },
       include: {
         empresa: { select: { id: true, nomeFantasia: true, slug: true } },
-        eventos: { orderBy: { criadoEm: 'asc' }, take: 500 },
+        eventos: { orderBy: [{criadoEm:'desc'},{id:'desc'}], take: 500 },
       },
     });
     if (!chamado) throw new NotFoundException('Chamado não encontrado.');
@@ -267,6 +267,7 @@ export class SaasService {
   }
 
   async criarChamado(operadorId: string, dto: CriarChamadoSaasDto) {
+    if(dto.titulo.trim().length<3||dto.descricao.trim().length<5)throw new BadRequestException('Informe título e descrição válidos.');
     await this.buscarEmpresaPorId(dto.empresaId);
     if (dto.responsavelId) {
       const responsavel = await this.prisma.saasOperador.findFirst({ where: { id: dto.responsavelId, ativo: true } });
@@ -288,7 +289,9 @@ export class SaasService {
   }
 
   async atualizarChamado(id: string, operadorId: string, dto: AtualizarChamadoSaasDto) {
-    const atual = await this.prisma.saasChamado.findUnique({ where: { id } });
+    return this.prisma.$transaction(async tx => {
+    await tx.$queryRaw`SELECT "id" FROM "saas_chamados" WHERE "id" = ${id} FOR UPDATE`;
+    const atual = await tx.saasChamado.findUnique({ where: { id } });
     if (!atual) throw new NotFoundException('Chamado não encontrado.');
     if (!Object.keys(dto).length) throw new BadRequestException('Nenhuma alteração informada.');
     if (dto.titulo !== undefined && dto.titulo.trim().length < 3) throw new BadRequestException('Título muito curto.');
@@ -297,7 +300,7 @@ export class SaasService {
       const responsavel = await this.prisma.saasOperador.findFirst({ where: { id: dto.responsavelId, ativo: true } });
       if (!responsavel) throw new BadRequestException('Responsável não encontrado ou inativo.');
     }
-    if (dto.status === 'RESOLVIDO' && !(dto.solucao?.trim() || atual.solucao?.trim())) {
+    if ((dto.status??atual.status) === 'RESOLVIDO' && !(dto.solucao!==undefined?dto.solucao?.trim():atual.solucao?.trim())) {
       throw new BadRequestException('Informe a solução antes de resolver a ordem de serviço.');
     }
     const comDev = dto.status === 'COM_DEV' ? true : dto.comDev !== undefined ? dto.comDev : atual.comDev;
@@ -305,7 +308,6 @@ export class SaasService {
     // Resolved/cancelled items no longer remain in a developer queue.
     const devAberto = !['RESOLVIDO', 'CANCELADO'].includes(status) && comDev;
     const finalStatus = status === 'COM_DEV' && !devAberto ? 'EM_ATENDIMENTO' : status;
-    return this.prisma.$transaction(async tx => {
       const updated = await tx.saasChamado.update({
         where: { id },
         data: {
@@ -697,14 +699,17 @@ export class SaasService {
   }
 
   async marcarPagamento(empresaId: number, cobrancaId: string, pago: boolean, operadorId?: string) {
-    const existing = await this.prisma.saasCobranca.findFirst({
+    return this.prisma.$transaction(async tx => {
+    // Same lock as registrarPagamento: do not mix legacy settlement and detailed payments.
+    await tx.$queryRaw`SELECT "id" FROM "saas_cobrancas" WHERE "id" = ${cobrancaId} AND "empresaId" = ${empresaId} FOR UPDATE`;
+    const existing = await tx.saasCobranca.findFirst({
       where: { id: cobrancaId, empresaId }, include: { pagamentos: true },
     });
     if (!existing) throw new NotFoundException('Cobrança não encontrada nesta distribuidora.');
     if (existing.pagamentos.length) {
       throw new ConflictException('Essa cobrança possui pagamentos detalhados. Use o controle financeiro para registrar novos pagamentos.');
     }
-    return this.prisma.$transaction(async tx => {
+    if(Boolean(existing.pagoEm)===pago)return existing;
       const changed = await tx.saasCobranca.update({
         where: { id: cobrancaId }, data: { pagoEm: pago ? new Date() : null },
       });
@@ -734,12 +739,15 @@ export class SaasService {
   async liberarTemporariamente(id: number, operadorId: string, dias: number, motivo: string) {
     if (!Number.isInteger(dias) || dias < 1 || dias > 90) throw new BadRequestException('Escolha de 1 a 90 dias.');
     if (!motivo?.trim() || motivo.trim().length < 8) throw new BadRequestException('Informe justificativa de no mínimo 8 caracteres.');
-    const empresa = await this.buscarEmpresaPorId(id);
+    return this.prisma.$transaction(async tx => {
+    // Serialize extensions with other writes to the same company row.
+    await tx.$queryRaw`SELECT "id" FROM "empresas" WHERE "id" = ${id} FOR UPDATE`;
+    const empresa = await tx.empresa.findUnique({where:{id},select:{inadimplente:true,status:true,liberacaoFinanceiraAte:true}});
+    if(!empresa)throw new NotFoundException('Distribuidora não encontrada.');
     if (!empresa.inadimplente) throw new BadRequestException('Essa empresa não está marcada como inadimplente.');
     if (!['ATIVA', 'EM_TESTE'].includes(empresa.status)) throw new BadRequestException('Empresa suspensa ou cancelada não pode receber liberação financeira.');
     const base = empresa.liberacaoFinanceiraAte && empresa.liberacaoFinanceiraAte.getTime() > Date.now() ? empresa.liberacaoFinanceiraAte.getTime() : Date.now();
     const liberadoAte = new Date(base + dias * 24 * 60 * 60 * 1000);
-    return this.prisma.$transaction(async tx => {
       await tx.saasLiberacaoAcesso.create({
         data: { empresaId: id, operadorId, dias, motivo: motivo.trim(), liberadoAte },
       });
