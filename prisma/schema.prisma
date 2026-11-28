@@ -906,6 +906,7 @@ enum TipoMovimentacaoEstoque {
 }
 
 model MovimentacaoEstoque {
+  lotesMovimentados Json?
   id         String                  @id @default(uuid())
   empresaId  Int
   empresa    Empresa                 @relation(fields: [empresaId], references: [id], onDelete: Cascade)

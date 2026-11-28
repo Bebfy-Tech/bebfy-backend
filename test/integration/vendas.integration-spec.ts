@@ -1,3 +1,4 @@
+import {MovimentacoesEstoqueService} from '../../src/produtos/movimentacoes-estoque/movimentacoes-estoque.service';
 import 'reflect-metadata';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { randomUUID } from 'node:crypto';
@@ -124,6 +125,19 @@ describe('PDV em PostgreSQL: isolamento, concorrência e caixa', () => {
     await expect(vendas.create(empresaId,{...dto,itens:[{produtoId:p.id,quantidade:2,precoUnitario:10}],pagamentos:[{formaPagamento:FormaPagamento.DINHEIRO,valor:20}]})).rejects.toThrow('lotes vencidos');
     await vendas.cancelarVenda(empresaId,registro!.id);
     expect(await q(primeiro.id)).toBe(2);expect(await q(segundo.id)).toBe(2);expect((await prisma.produto.findUniqueOrThrow({where:{id:p.id}})).estoqueAtual).toBe(5);
+  });
+
+  it('ajusta o lote explicitamente selecionado e conserva o histórico',async()=>{
+    const svc=new MovimentacoesEstoqueService(prisma as any);
+    const p=await prisma.produto.create({data:{empresaId,nome:'Ajuste lote QA',estoqueAtual:8,precoVendaVarejo:10}});
+    const a=await prisma.loteProduto.create({data:{empresaId,produtoId:p.id,quantidade:3,numeroLote:'A'}});
+    const b=await prisma.loteProduto.create({data:{empresaId,produtoId:p.id,quantidade:3,numeroLote:'B'}});
+    const mov=await svc.create(empresaId,{produtoId:p.id,loteId:b.id,tipo:'AJUSTE_SAIDA',quantidade:2,motivo:'Ajuste QA'});
+    expect(mov?.lotesMovimentados).toEqual([expect.objectContaining({loteId:b.id,quantidade:-2,numeroLote:'B'})]);
+    expect((await prisma.loteProduto.findUniqueOrThrow({where:{id:a.id}})).quantidade).toBe(3);
+    expect((await prisma.loteProduto.findUniqueOrThrow({where:{id:b.id}})).quantidade).toBe(1);
+    await expect(svc.create(empresaId,{produtoId:p.id,loteId:b.id,tipo:'AJUSTE_SAIDA',quantidade:2})).rejects.toThrow('Saldo insuficiente no lote');
+    expect((await prisma.produto.findUniqueOrThrow({where:{id:p.id}})).estoqueAtual).toBe(6);
   });
 
   it('congela o custo da venda mesmo após atualização do cadastro', async () => {

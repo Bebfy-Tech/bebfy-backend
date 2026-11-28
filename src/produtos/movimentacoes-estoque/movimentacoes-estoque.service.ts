@@ -1,3 +1,4 @@
+import {consultarModulos} from '../../common/modulos/plano-modulos';
 import {travarProduto,baixarLotes} from '../lotes/rastreabilidade';
 import {
   Injectable,
@@ -44,7 +45,20 @@ export class MovimentacoesEstoqueService {
       await travarProduto(tx,empresaId,createDto.produtoId);
       const atual=await tx.produto.findFirst({where:{id:createDto.produtoId,empresaId}});
       if(!atual)throw new NotFoundException('Produto indisponível.');
-      if(ehSaida)await baixarLotes(tx,empresaId,atual.id,atual.estoqueAtual,createDto.quantidade);
+      const lotes=await tx.loteProduto.findMany({where:{empresaId,produtoId:atual.id}});
+      const soma=lotes.reduce((n,l)=>n+l.quantidade,0);
+      if(soma>atual.estoqueAtual||lotes.some(l=>l.quantidade<0))throw new BadRequestException('Saldo dos lotes divergente. Conclua um inventário.');
+      let alterados:{loteId:number;quantidade:number}[]=[];
+      if(createDto.loteId!=null){
+        if(!(await consultarModulos(tx,empresaId)).ESTOQUE_LOTES)throw new BadRequestException('Módulo de lotes desativado.');
+        const lote=lotes.find(l=>l.id===createDto.loteId);
+        if(!lote)throw new BadRequestException('Lote não pertence ao produto desta empresa.');
+        if(ehSaida&&lote.quantidade<createDto.quantidade)throw new BadRequestException('Saldo insuficiente no lote selecionado.');
+        const r=await tx.loteProduto.updateMany({where:{empresaId,produtoId:atual.id,id:lote.id,quantidade:lote.quantidade},data:{quantidade:{increment:ehSaida?-createDto.quantidade:createDto.quantidade}}});
+        if(!r.count)throw new BadRequestException('Lote alterado. Atualize o estoque.');
+        alterados=[{loteId:lote.id,quantidade:createDto.quantidade}];
+      }else if(ehSaida)alterados=await baixarLotes(tx,empresaId,atual.id,atual.estoqueAtual,createDto.quantidade);
+      const lotesMovimentados=alterados.map(a=>({loteId:a.loteId,quantidade:ehSaida?-a.quantidade:a.quantidade,numeroLote:lotes.find(l=>l.id===a.loteId)?.numeroLote??null,dataVencimento:lotes.find(l=>l.id===a.loteId)?.dataVencimento?.toISOString()??null}));
       const deltaEstoque = ehSaida
         ? -createDto.quantidade
         : createDto.quantidade;
@@ -55,6 +69,7 @@ export class MovimentacoesEstoqueService {
           produtoId: createDto.produtoId,
           tipo: createDto.tipo,
           quantidade: createDto.quantidade,
+          lotesMovimentados,
           motivo: createDto.observacao
             ? `${createDto.motivo || ''} - Obs: ${createDto.observacao}`.trim()
             : createDto.motivo,

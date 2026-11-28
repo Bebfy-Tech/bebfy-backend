@@ -9,6 +9,7 @@ import {
 import { TipoMovimentacaoEstoque } from '@prisma/client';
 
 export class CreateMovimentacaoEstoqueDto {
+  @IsOptional() @IsInt() @IsPositive() loteId?:number;
   // ID do produto que sofrerá a movimentação no estoque
   @IsInt({ message: 'O ID do produto deve ser um número inteiro.' })
   @IsNotEmpty({ message: 'O ID do produto é obrigatório.' })
