@@ -1,3 +1,4 @@
+import {Prisma} from '@prisma/client';
 import 'reflect-metadata';
 import { validate } from 'class-validator';
 import { describe, it, expect, vi } from 'vitest';
@@ -10,10 +11,14 @@ describe('Identificação comercial e fiscal do produto', () => {
   const dados = { nome:'Produto QA', precoVendaVarejo:8, marca:'Marca QA', fabricante:'Fabricante QA', descricaoComplementar:'Descrição QA', grupo:'Bebidas', subgrupo:'Refrigerantes', ncm:'02201000', cest:'0300100' };
   it('aceita todos os campos e preserva zeros à esquerda', async () => {
     expect(await validate(Object.assign(new CreateProdutoDto(),dados))).toEqual([]);
-    const create=vi.fn().mockResolvedValue(dados);
-    const tx:any={produto:{create},empresa:{updateMany:vi.fn().mockResolvedValue({count:0})},unidadeMedida:{findFirst:vi.fn().mockResolvedValue({id:'un',sigla:'UN',tipo:'CONTAGEM'}),updateMany:vi.fn().mockResolvedValue({count:1})}};
+    const valores={precoCusto:new Prisma.Decimal(0),precoVendaVarejo:new Prisma.Decimal(8),precoVendaAtacado:null};
+    const create=vi.fn().mockResolvedValue({...dados,...valores,id:1});
+    const registrar=vi.fn().mockResolvedValue({});
+    const tx:any={historicoPrecoProduto:{create:registrar},produto:{create},empresa:{updateMany:vi.fn().mockResolvedValue({count:0})},unidadeMedida:{findFirst:vi.fn().mockResolvedValue({id:'un',sigla:'UN',tipo:'CONTAGEM'}),updateMany:vi.fn().mockResolvedValue({count:1})}};
     await new ProdutosService({$transaction:(fn:any)=>fn(tx)} as any).create(dados,7);
     expect(create).toHaveBeenCalledWith({data:{...dados,empresaId:7,unidadeMedidaId:'un',unidadeMedida:'UN',unidadeEmbalagemId:null,unidadeEmbalagemSigla:null}});
+    expect(registrar).toHaveBeenCalledTimes(2);
+    expect(registrar).toHaveBeenCalledWith({data:expect.objectContaining({produtoId:1,tipo:'VAREJO',origem:'CADASTRO',anterior:null,novo:valores.precoVendaVarejo})});
   });
   it('mantém compatibilidade com cadastro antigo', async () => {
     expect(await validate(Object.assign(new CreateProdutoDto(),{nome:'Teste',precoVendaVarejo:5}))).toEqual([]);
@@ -24,12 +29,15 @@ describe('Identificação comercial e fiscal do produto', () => {
   });
   it('permite limpar campos opcionais na edição', async () => {
     expect(await validate(Object.assign(new UpdateProdutoDto(),{ncm:null,cest:null,marca:null}))).toEqual([]);
-    const update=vi.fn().mockResolvedValue({});
-    const findFirst=vi.fn().mockResolvedValue({id:1,unidadeMedida:'UN',unidadeMedidaId:'un',fardoQuantidade:1});
-    const tx:any={produto:{findFirst,update},empresa:{updateMany:vi.fn().mockResolvedValue({count:0})}};
+    const valores={precoCusto:new Prisma.Decimal(0),precoVendaVarejo:new Prisma.Decimal(8),precoVendaAtacado:null};
+    const update=vi.fn().mockResolvedValue({id:1,...valores});
+    const findFirst=vi.fn().mockResolvedValue({id:1,unidadeMedida:'UN',unidadeMedidaId:'un',fardoQuantidade:1,...valores});
+    const registrar=vi.fn();
+    const tx:any={$queryRaw:vi.fn().mockResolvedValue([{id:1}]),historicoPrecoProduto:{create:registrar},produto:{findFirst,update},empresa:{updateMany:vi.fn().mockResolvedValue({count:0})}};
     await new ProdutosService({$transaction:(fn:any)=>fn(tx)} as any).update(1,{ncm:null,cest:null,marca:null},7);
     expect(findFirst).toHaveBeenCalledWith(expect.objectContaining({where:{id:1,empresaId:7,ativo:true}}));
     expect(update).toHaveBeenCalledWith({where:{id:1},data:{ncm:null,cest:null,marca:null,unidadeMedida:'UN',unidadeMedidaId:'un',unidadeEmbalagemId:null,unidadeEmbalagemSigla:null}});
+    expect(registrar).not.toHaveBeenCalled();
   });
   it('lê NCM e CEST como texto no preview do XML sem atualizar produto', async () => {
     const findMany=vi.fn().mockResolvedValue([]);
