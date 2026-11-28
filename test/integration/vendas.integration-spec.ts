@@ -85,6 +85,19 @@ describe('PDV em PostgreSQL: isolamento, concorrência e caixa', () => {
     expect(produto?.estoqueAtual).toBe(0);
   });
 
+  it('reenvio simultâneo da mesma chave registra uma única venda e permite consultar após estoque esgotado',async()=>{
+    const p=await prisma.produto.create({data:{empresaId,nome:'Produto idempotência',estoqueAtual:1,precoVendaVarejo:10}});
+    const dto={...venda(p.id),chaveOperacao:randomUUID()};
+    const [a,b]=await Promise.all([vendas.create(empresaId,dto),vendas.create(empresaId,dto)]);
+    expect(a?.id).toBe(b?.id);expect(a?.id).toBeTruthy();
+    expect((await prisma.produto.findUniqueOrThrow({where:{id:p.id}})).estoqueAtual).toBe(0);
+    expect(await prisma.itemVenda.count({where:{produtoId:p.id}})).toBe(1);
+    expect((await vendas.create(empresaId,dto))?.id).toBe(a?.id);
+    await expect(vendas.create(empresaId,{...dto,desconto:1})).rejects.toThrow('Chave de operação');
+    // Remove the extra cash sale from the register through the normal cancellation flow.
+    await vendas.cancelarVenda(empresaId,a!.id);
+  });
+
   it('congela o custo da venda mesmo após atualização do cadastro', async () => {
     const item = await prisma.itemVenda.findFirstOrThrow({where:{produtoId,venda:{empresaId}},include:{custoHistorico:true}});
     expect(item.custoHistorico?.custoUnitario.toString()).toBe('4.25');

@@ -1,3 +1,4 @@
+import {iniciarOperacao} from '../../common/idempotencia';
 import { formasOperacionais, resolverPagamento } from '../../financeiro/pagamentos-operacionais';
 import { AtualizarEntregaDto } from './dto/delivery.dto';
 import { validarTransicaoEntrega, resumoDelivery } from './delivery-regras';
@@ -9,6 +10,7 @@ import {
   NotFoundException,
   BadRequestException,
   ForbiddenException,
+  ConflictException,
 } from '@nestjs/common';
 import { PrismaService } from '../../core/prisma/prisma.service';
 import { CreateVendaDto } from './dto/create-venda.dto';
@@ -32,8 +34,16 @@ export class VendasService {
     return formas.filter(f=>!f.fiado||modulos.FIADOS).map(f=>({id:f.id,nome:f.nome,formaPagamento:f.fiado?'FIADO':f.formaBase,maxParcelas:f.maxParcelas,taxas:f.taxas}));
   }
   async create(empresaId: number, createVendaDto: CreateVendaDto) {
+    return this.prisma.$transaction(async (tx) => {
+    const {chaveOperacao,...dados}=createVendaDto;
+    const op=await iniciarOperacao(tx,empresaId,'VENDA',chaveOperacao,dados);
+    if(op?.recursoId){
+      const anterior=await tx.venda.findFirst({where:{id:op.recursoId,empresaId,funcionarioId:createVendaDto.funcionarioId},include:{itens:{include:{produto:true}},pagamentos:true,cliente:true,funcionario:true}});
+      if(!anterior)throw new ConflictException('Venda registrada anteriormente e indisponível para consulta.');
+      return anterior;
+    }
     // The same entitlement resolver also protects optional actions inside the PDV.
-    const modulos = await consultarModulos(this.prisma, empresaId);
+    const modulos = await consultarModulos(tx, empresaId);
     if (!modulos.ENTREGAS_DELIVERY && (createVendaDto.tipoEntrega === TipoEntrega.DELIVERY || Number(createVendaDto.taxaEntrega || 0) > 0)) {
       throw new ForbiddenException('Módulo de entregas desativado.');
     }
@@ -45,7 +55,7 @@ export class VendasService {
     if (!modulos.VASILHAMES_RETORNAVEIS && (Number(createVendaDto.cascosDevolvidos || 0) > 0||devolucoes.length)) {
       throw new ForbiddenException('Módulo de vasilhames desativado.');
     }
-    const caixa = await this.prisma.caixa.findUnique({
+    const caixa = await tx.caixa.findUnique({
       where: { id: createVendaDto.caixaId },
       include: { operador: true },
     });
@@ -62,7 +72,7 @@ export class VendasService {
       throw new BadRequestException('Não é possível realizar vendas em um caixa FECHADO.');
     }
 
-    const funcionario = await this.prisma.funcionario.findFirst({
+    const funcionario = await tx.funcionario.findFirst({
       where: { id: createVendaDto.funcionarioId, empresaId, ativo: true },
     });
 
@@ -71,7 +81,7 @@ export class VendasService {
     }
 
     if (createVendaDto.clienteId) {
-      const cliente = await this.prisma.cliente.findFirst({
+      const cliente = await tx.cliente.findFirst({
         where: { id: createVendaDto.clienteId, empresaId, ativo: true },
       });
       if (!cliente) throw new NotFoundException('Cliente não pertence a esta empresa ou está inativo.');
@@ -86,7 +96,7 @@ export class VendasService {
 
 
     for (const item of createVendaDto.itens) {
-      const produto = await this.prisma.produto.findFirst({
+      const produto = await tx.produto.findFirst({
         where: { id: item.produtoId, empresaId, ativo: true },
       });
 
@@ -131,7 +141,7 @@ export class VendasService {
         );
       }
 
-      const cliente = await this.prisma.cliente.findFirst({
+      const cliente = await tx.cliente.findFirst({
         where: { id: createVendaDto.clienteId, empresaId, ativo: true },
       });
 
@@ -159,7 +169,6 @@ export class VendasService {
       ? StatusAcerto.PENDENTE
       : StatusAcerto.CONCLUIDO;
 
-    return this.prisma.$transaction(async (tx) => {
       // Serializa venda e fechamento por caixa, inclusive em requisições concorrentes.
       const caixaTravado = await tx.caixa.updateMany({
         where: { id: createVendaDto.caixaId, empresaId, status: StatusCaixa.ABERTO },
@@ -294,6 +303,7 @@ export class VendasService {
         });
       }
 
+      if(op)await op.registrar(venda.id);
       return tx.venda.findUnique({
         where: { id: venda.id },
         include: {
@@ -303,7 +313,7 @@ export class VendasService {
           funcionario: true,
         },
       });
-    });
+    },{timeout:20000});
   }
 
   async listarEntregas(empresaId:number){

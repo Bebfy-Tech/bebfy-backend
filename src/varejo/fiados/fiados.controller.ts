@@ -1,4 +1,4 @@
-import { Controller, Get, Post, Body, Param, UseGuards } from '@nestjs/common';
+import { Controller, Get, Post, Body, Param, UseGuards, Req } from '@nestjs/common';
 import {
   ApiTags,
   ApiOperation,
@@ -33,8 +33,9 @@ export class FiadosController {
   create(
     @CurrentTenant() empresaId: number,
     @Body() createFiadoDto: CreateFiadoDto,
+    @Req() req:any,
   ) {
-    return this.fiadosService.create(empresaId, createFiadoDto);
+    return this.fiadosService.create(empresaId, createFiadoDto,req.user.funcionarioId);
   }
 
   @ApiOperation({

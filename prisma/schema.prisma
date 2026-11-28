@@ -119,8 +119,21 @@ model Empresa {
   contasPagar          ContaPagar[]
   contasReceber        ContaReceber[]
   logsAuditoria        LogAuditoria[]
+  operacoesIdempotentes OperacaoIdempotente[]
 
   @@map("empresas")
+}
+
+model OperacaoIdempotente {
+  empresaId Int
+  empresa Empresa @relation(fields:[empresaId],references:[id],onDelete:Cascade)
+  tipo String @db.VarChar(40)
+  chave String @db.Uuid
+  assinatura String @db.VarChar(64)
+  recursoId String
+  criadoEm DateTime @default(now())
+  @@id([empresaId,tipo,chave])
+  @@map("operacoes_idempotentes")
 }
 
 model ResetSenhaToken {

@@ -13,6 +13,7 @@ import {
   ArrayMinSize,
   IsOptional,
   IsString,
+  IsUUID,
   ValidateNested,
 } from 'class-validator';
 import { FormaPagamento, TipoEntrega } from '@prisma/client';
@@ -61,6 +62,7 @@ export class DevolucaoCascoDto {
  @IsInt() @Min(1) quantidade:number;
 }
 export class CreateVendaDto {
+  @IsOptional() @IsUUID('4') chaveOperacao?:string;
   @IsString({ message: 'O ID do caixa deve ser um texto/UUID.' })
   @IsNotEmpty({ message: 'O ID do caixa é obrigatório.' })
   caixaId: string;

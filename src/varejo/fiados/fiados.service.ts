@@ -1,3 +1,4 @@
+import {iniciarOperacao} from '../../common/idempotencia';
 import { formasOperacionais, resolverPagamento } from '../../financeiro/pagamentos-operacionais';
 import { exigirCredito } from '../clientes/credito';
 import {
@@ -15,8 +16,12 @@ import { TipoTransacaoFiado, TipoMovimentacaoCaixa, FormaPagamento } from '@pris
 export class FiadosService {
   constructor(private readonly prisma: PrismaService) {}
 
-  async create(empresaId: number, createFiadoDto: CreateFiadoDto) {
-    const cliente = await this.prisma.cliente.findFirst({
+  async create(empresaId: number, createFiadoDto: CreateFiadoDto, funcionarioId?:string) {
+    return this.prisma.$transaction(async (tx) => {
+    const {chaveOperacao,...dados}=createFiadoDto;
+    const op=await iniciarOperacao(tx,empresaId,'FIADO_MANUAL',chaveOperacao,{...dados,funcionarioId});
+    if(op?.recursoId){const anterior=await tx.historicoFiado.findFirst({where:{id:op.recursoId,cliente:{empresaId}}});if(!anterior)throw new ConflictException('Lançamento anterior indisponível.');return anterior;}
+    const cliente = await tx.cliente.findFirst({
       where: { id: createFiadoDto.clienteId, empresaId, ativo: true },
     });
 
@@ -28,7 +33,6 @@ export class FiadosService {
     const saldoAtual = Number(cliente.saldoDevedor);
     if (createFiadoDto.tipo === TipoTransacaoFiado.DEBITO) exigirCredito(cliente, valorNum);
 
-    return this.prisma.$transaction(async (tx) => {
       if (createFiadoDto.vendaId) {
         const venda = await tx.venda.findFirst({ where: { id: createFiadoDto.vendaId, empresaId, clienteId: createFiadoDto.clienteId } });
         if (!venda) throw new BadRequestException('Venda não pertence ao cliente e empresa informados.');
@@ -58,7 +62,7 @@ export class FiadosService {
         throw new ConflictException('O saldo do cliente mudou. Repita a operação para evitar duplicidade.');
       }
 
-      return tx.historicoFiado.create({
+      const historico=await tx.historicoFiado.create({
         data: {
           clienteId: createFiadoDto.clienteId,
           vendaId: createFiadoDto.vendaId,
@@ -69,6 +73,8 @@ export class FiadosService {
           saldoApos: novoSaldo,
         },
       });
+      if(op)await op.registrar(historico.id);
+      return historico;
     });
   }
 

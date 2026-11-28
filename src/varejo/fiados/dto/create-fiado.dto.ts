@@ -6,10 +6,12 @@ import {
   IsPositive,
   IsOptional,
   IsString,
+  IsUUID,
 } from 'class-validator';
 import { TipoTransacaoFiado } from '@prisma/client';
 
 export class CreateFiadoDto {
+  @IsOptional() @IsUUID('4') chaveOperacao?:string;
   // ID do cliente vinculado à transação (UUID) - Campo Obrigatório
   @IsString({ message: 'O ID do cliente deve ser um texto/UUID válido.' })
   @IsNotEmpty({ message: 'O ID do cliente é obrigatório.' })

@@ -24,7 +24,7 @@ export function resolverModulos(empresa: EmpresaModulos): Record<NomeModulo, boo
     modulo, disponiveis.has(modulo) && (explicitos.get(modulo) ?? (empresa.plano ? empresa.plano.modulosPadrao.includes(modulo) : true)),
   ])) as Record<NomeModulo, boolean>;
 }
-export async function consultarModulos(prisma: PrismaService, empresaId: number) {
+export async function consultarModulos(prisma: Pick<PrismaService,'empresa'>, empresaId: number) {
   const empresa = await prisma.empresa.findUnique({
     where: { id: empresaId },
     select: { plano: { select: { modulosPadrao: true } }, modulosAtivos: { select: { modulo: true, ativo: true } } },
