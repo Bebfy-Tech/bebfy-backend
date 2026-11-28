@@ -7,6 +7,7 @@ import { TenantMiddleware } from './core/tenant/tenant.middleware';
 
 // Core
 import { PrismaModule } from './core/prisma/prisma.module';
+import { AuditModule } from './core/audit/audit.module';
 import { AuthModule } from './core/auth/auth.module';
 import { ConfiguracoesModule } from './core/configuracoes/configuracoes.module';
 import { FuncionariosModule } from './core/funcionarios/funcionarios.module';
@@ -50,6 +51,7 @@ import { ImportacaoXmlModule } from './produtos/importacao-xml/importacao-xml.mo
     // Core
     PrismaModule,
     AuthModule,
+    AuditModule,
     FuncionariosModule,
     ConfiguracoesModule,
 

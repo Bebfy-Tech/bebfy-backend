@@ -704,6 +704,7 @@ model LogAuditoria {
   ip         String?
   criadoEm   DateTime @default(now())
 
+  @@index([empresaId, criadoEm, id], map: "logs_auditoria_empresa_data_id_idx")
   @@map("logs_auditoria")
 }
 

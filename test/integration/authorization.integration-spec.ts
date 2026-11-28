@@ -154,6 +154,22 @@ describe('Authorization boundaries: clerk cannot alter sensitive tenant assets',
     expect(fresh.body.estoqueAtual).toBe(10);
   });
 
+  it('registra operações concluídas, preserva isolamento e não expõe payloads',async()=>{
+    const server=app.getHttpServer();
+    const tenant=await prisma.empresa.findUniqueOrThrow({where:{slug}});
+    const owner=await prisma.usuario.findUniqueOrThrow({where:{funcionarioId:ownerId}});
+    const created=await prisma.logAuditoria.findFirst({where:{empresaId:tenant.id,usuarioId:owner.id,acao:'CADASTRAR_PRODUTO',entidadeId:String(prodId)}});
+    expect(created).toBeTruthy();expect(created?.detalhes).toBeNull();expect(created?.ip).toBeNull();
+    expect(await prisma.logAuditoria.count({where:{empresaId:tenant.id,acao:'ALTERAR_PRODUTO',entidadeId:String(prodId)}})).toBe(0);
+    const otherSlug='audit-other-'+randomUUID().slice(0,8);const other=await prisma.empresa.create({data:{nomeFantasia:'Outra auditoria QA',slug:otherSlug,subdominio:otherSlug}});
+    const foreign=await prisma.logAuditoria.create({data:{empresaId:other.id,acao:'CADASTRAR_PRODUTO',entidade:'Produto',entidadeId:'9999',detalhes:'conteudo privado de teste'}});
+    const denied=await request(server).get('/auditoria/paginada').set(H(clerkToken));expect(denied.status).toBe(403);
+    const wrong=await request(server).get('/auditoria/paginada').set({...H(ownerToken),'x-tenant':otherSlug});expect(wrong.status).toBe(401);
+    const result=await request(server).get('/auditoria/paginada?busca=CADASTRAR_PRODUTO').set(H(ownerToken));
+    expect(result.status).toBe(200);expect(result.body.itens.some((e:any)=>e.id===created?.id&&e.operador==='PROPRIETARIO')).toBe(true);expect(result.body.itens.some((e:any)=>e.id===foreign.id)).toBe(false);
+    for(const item of result.body.itens){expect(item).not.toHaveProperty('detalhes');expect(item).not.toHaveProperty('ip');}
+  });
+
   it('não concede acesso administrativo a um operador padrão', async () => {
     const server = app.getHttpServer();
     for (const url of ['/funcionarios', '/financeiro/resumo', '/saas/admin/empresas']) {
