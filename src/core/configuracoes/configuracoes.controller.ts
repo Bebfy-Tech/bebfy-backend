@@ -1,4 +1,5 @@
-import { BadRequestException, Body, Controller, Get, Patch, Req, UseGuards } from '@nestjs/common';
+import {ExportacaoService,exportacaoSchema} from './exportacao.service';
+import { BadRequestException, Body, Controller, Get, Patch, Post, Header, HttpCode, StreamableFile, Req, UseGuards } from '@nestjs/common';
 import { ApiBearerAuth, ApiTags } from '@nestjs/swagger';
 import { JwtAuthGuard } from '../auth/jwt-auth.guard';
 import { TenantGuard } from '../../common/guards/tenant.guard';
@@ -11,7 +12,16 @@ import { impressaoSchema } from './impressao-regras';
 @UseGuards(JwtAuthGuard,TenantGuard)
 @Controller('configuracoes')
 export class ConfiguracoesController{
- constructor(private readonly service:ConfiguracoesService){}
+ constructor(private readonly service:ConfiguracoesService,private readonly exportacao:ExportacaoService){}
+ @Post('exportacao')
+ @HttpCode(200)
+ @Header('Cache-Control','no-store')
+ async exportar(@CurrentTenant() empresaId:number,@Req() req:any,@Body() body:unknown){
+  exigirEditor(req.user.cargo);const dto=exportacaoSchema.safeParse(body);
+  if(!dto.success)throw new BadRequestException(dto.error.issues.map(i=>i.message));
+  const arquivo=await this.exportacao.gerar(empresaId,req.user.id,dto.data);
+  return new StreamableFile(arquivo,{type:'text/csv; charset=utf-8',disposition:'attachment; filename="bebfy-'+dto.data.tipo+'.csv"'});
+ }
  @Get('impressao')
  impressao(@CurrentTenant() empresaId:number){return this.service.impressao(empresaId);}
  @Patch('impressao')

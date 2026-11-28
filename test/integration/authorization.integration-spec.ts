@@ -105,6 +105,20 @@ describe('Authorization boundaries: clerk cannot alter sensitive tenant assets',
     expect(updated.body.estoqueAtual).toBe(10);
   });
 
+  it('exporta apenas dados do tenant com autorização e auditoria',async()=>{
+    const server=app.getHttpServer();
+    const empresa=await prisma.empresa.findUniqueOrThrow({where:{slug}});
+    const outra=await prisma.empresa.create({data:{nomeFantasia:'Exportação externa QA',slug:'export-'+randomUUID().slice(0,8)}});
+    await prisma.produto.create({data:{empresaId:outra.id,nome:'FORA_DO_TENANT_EXPORTACAO'}});
+    const route='/configuracoes/exportacao';
+    expect((await request(server).post(route).set(H(clerkToken)).send({tipo:'produtos'})).status).toBe(403);
+    expect((await request(server).post(route).set(H(ownerToken)).send({tipo:'usuarios'})).status).toBe(400);
+    expect((await request(server).post(route).set(H(ownerToken)).send({tipo:'produtos',empresaId:outra.id})).status).toBe(400);
+    const r=await request(server).post(route).set(H(ownerToken)).send({tipo:'produtos'});
+    expect(r.status).toBe(200);expect(r.text).toContain('Produto protegido QA');expect(r.text).not.toContain('FORA_DO_TENANT_EXPORTACAO');expect(r.headers['cache-control']).toBe('no-store');
+    expect(await prisma.logAuditoria.count({where:{empresaId:empresa.id,acao:'EXPORTAR_DADOS',entidadeId:'produtos'}})).toBe(1);
+  });
+
   it('impede reescrever fiados/cascos e limita crédito à gestão', async () => {
     const server = app.getHttpServer();
     const invalid = await request(server).post('/clientes').set(H(clerkToken))
