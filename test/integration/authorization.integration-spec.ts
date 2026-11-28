@@ -170,6 +170,19 @@ describe('Authorization boundaries: clerk cannot alter sensitive tenant assets',
     for(const item of result.body.itens){expect(item).not.toHaveProperty('detalhes');expect(item).not.toHaveProperty('ip');}
   });
 
+  it('registra preços iniciais e alterações reais com operador, sem duplicar valores inalterados',async()=>{
+    const server=app.getHttpServer();
+    const created=await request(server).post('/produtos').set(H(ownerToken)).send({nome:'Historico preços QA',precoCusto:5,precoVendaVarejo:10});
+    expect(created.status).toBe(201);
+    const path='/produtos/'+created.body.id;
+    expect((await request(server).patch(path).set(H(ownerToken)).send({precoCusto:6,precoVendaVarejo:12})).status).toBe(200);
+    expect((await request(server).patch(path).set(H(ownerToken)).send({precoCusto:6})).status).toBe(200);
+    const r=await request(server).get(path+'/historico-precos').set(H(ownerToken));
+    expect(r.status).toBe(200);expect(r.body.total).toBe(4);
+    expect(r.body.itens).toEqual(expect.arrayContaining([expect.objectContaining({tipo:'CUSTO',origem:'EDICAO',anterior:'5',novo:'6',operador:'PROPRIETARIO'}),expect.objectContaining({tipo:'VAREJO',origem:'EDICAO',anterior:'10',novo:'12'})]));
+    expect((await request(server).get(path+'/historico-precos').set(H(clerkToken))).status).toBe(403);
+  });
+
   it('não concede acesso administrativo a um operador padrão', async () => {
     const server = app.getHttpServer();
     for (const url of ['/funcionarios', '/financeiro/resumo', '/saas/admin/empresas']) {

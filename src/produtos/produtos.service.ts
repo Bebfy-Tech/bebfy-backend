@@ -1,3 +1,4 @@
+import {registrarPrecos} from './historico-precos';
 import { Prisma } from '@prisma/client';
 import { inicializarUnidades, normalizarSigla, unidadeAtiva } from './unidades-medida';
 import { BadRequestException, Injectable, NotFoundException } from '@nestjs/common';
@@ -9,11 +10,13 @@ import { PrismaService } from '../core/prisma/prisma.service';
 export class ProdutosService {
   constructor(private readonly prisma: PrismaService) {}
 
-  async create(createProdutoDto: CreateProdutoDto, empresaId: number) {
+  async create(createProdutoDto: CreateProdutoDto, empresaId: number, funcionarioId?:string) {
     return this.prisma.$transaction(async tx=>{
       await inicializarUnidades(tx,empresaId);
       const dados=await this.validarUnidades(tx,empresaId,createProdutoDto);
-      return tx.produto.create({data:{...createProdutoDto,...dados,empresaId}});
+      const produto=await tx.produto.create({data:{...createProdutoDto,...dados,empresaId}});
+      await registrarPrecos(tx,produto.id,'CADASTRO',null,produto,funcionarioId);
+      return produto;
     });
   }
 
@@ -177,14 +180,33 @@ export class ProdutosService {
     return { ok: true };
   }
 
-  async update(id: number, updateProdutoDto: UpdateProdutoDto, empresaId: number) {
+  async update(id: number, updateProdutoDto: UpdateProdutoDto, empresaId: number, funcionarioId?:string) {
     return this.prisma.$transaction(async tx=>{
+      // Serialize changes to capture the actual previous committed value.
+      await tx.$queryRaw`SELECT "id" FROM "Produto" WHERE "id"=${id} AND "empresaId"=${empresaId} FOR UPDATE`;
       const old=await tx.produto.findFirst({where:{id,empresaId,ativo:true}});
       if(!old)throw new NotFoundException('Produto não encontrado nesta empresa.');
       await inicializarUnidades(tx,empresaId);
       const dados=await this.validarUnidades(tx,empresaId,updateProdutoDto,old);
-      return tx.produto.update({where:{id},data:{...updateProdutoDto,...dados}});
+      const produto=await tx.produto.update({where:{id},data:{...updateProdutoDto,...dados}});
+      await registrarPrecos(tx,id,'EDICAO',old,produto,funcionarioId);
+      return produto;
     });
+  }
+
+  async historicoPrecos(empresaId:number,id:number,pagina:number){
+    if(!Number.isSafeInteger(pagina)||pagina<1||pagina>100000)throw new BadRequestException('Página inválida.');
+    return this.prisma.$transaction(async tx=>{
+      if(!await tx.produto.findFirst({where:{id,empresaId},select:{id:true}}))throw new NotFoundException('Produto não encontrado nesta empresa.');
+      const where={produtoId:id,produto:{empresaId}};
+      const total=await tx.historicoPrecoProduto.count({where});
+      const atual=Math.min(pagina,Math.max(1,Math.ceil(total/20)));
+      const itens=await tx.historicoPrecoProduto.findMany({where,orderBy:[{criadoEm:'desc'},{id:'desc'}],skip:(atual-1)*20,take:20});
+      const ids=itens.flatMap(i=>i.funcionarioId?[i.funcionarioId]:[]);
+      const operadores=await tx.funcionario.findMany({where:{empresaId,id:{in:ids}},select:{id:true,nome:true}});
+      const nomes=new Map(operadores.map(o=>[o.id,o.nome]));
+      return {total,pagina:atual,limite:20,itens:itens.map(i=>({...i,operador:i.funcionarioId?nomes.get(i.funcionarioId)??null:null}))};
+    },{isolationLevel:Prisma.TransactionIsolationLevel.RepeatableRead});
   }
 
   // Unit identifiers are tenant-scoped; the legacy string remains a display snapshot.

@@ -465,6 +465,7 @@ model Produto {
   foto              ProdutoFoto?
   lotes             LoteProduto[]
   historicoCustos   HistoricoCusto[]
+  historicoPrecos HistoricoPrecoProduto[]
   itensCompra ItemCompra[]
   itensVenda        ItemVenda[]
   itensNotaFiscal   ItemNotaFiscal[]
@@ -490,6 +491,32 @@ model LoteProduto {
   quantidade     Int
   dataVencimento DateTime?
   criadoEm       DateTime  @default(now())
+}
+
+enum TipoHistoricoPreco {
+  CUSTO
+  VAREJO
+  ATACADO
+}
+enum OrigemHistoricoPreco {
+  CADASTRO
+  EDICAO
+  RECEBIMENTO
+  ESTORNO
+  LEGADO
+}
+model HistoricoPrecoProduto {
+  id String @id @default(uuid())
+  produtoId Int
+  produto Produto @relation(fields:[produtoId],references:[id],onDelete:Cascade)
+  tipo TipoHistoricoPreco
+  origem OrigemHistoricoPreco
+  anterior Decimal?
+  novo Decimal?
+  funcionarioId String?
+  referenciaId String?
+  criadoEm DateTime @default(now())
+  @@index([produtoId,criadoEm,id])
 }
 
 model HistoricoCusto {

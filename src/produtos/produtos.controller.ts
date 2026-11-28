@@ -11,6 +11,8 @@ import {
   Query,
   Put,
   ParseBoolPipe,
+  Req,
+  DefaultValuePipe,
 } from '@nestjs/common';
 import {
   ApiTags,
@@ -47,8 +49,9 @@ export class ProdutosController {
   create(
     @CurrentTenant() empresaId: number,
     @Body() createProdutoDto: CreateProdutoDto,
+    @Req() req:any,
   ) {
-    return this.produtosService.create(createProdutoDto, empresaId);
+    return this.produtosService.create(createProdutoDto, empresaId,req.user.funcionarioId);
   }
 
   @ApiOperation({
@@ -118,6 +121,12 @@ export class ProdutosController {
     return this.produtosService.findOne(id, empresaId);
   }
 
+  @ExigirPermissao('PRODUTOS_GERENCIAR')
+  @Get(':id/historico-precos')
+  historicoPrecos(@CurrentTenant() empresaId:number,@Param('id',ParseIntPipe) id:number,@Query('pagina',new DefaultValuePipe(1),ParseIntPipe) pagina:number){
+    return this.produtosService.historicoPrecos(empresaId,id,pagina);
+  }
+
   @Get(':id/foto')
   async foto(@CurrentTenant() empresaId: number, @Param('id', ParseIntPipe) id: number) {
     return this.produtosService.obterFoto(id, empresaId);
@@ -148,8 +157,9 @@ export class ProdutosController {
     @CurrentTenant() empresaId: number,
     @Param('id', ParseIntPipe) id: number,
     @Body() updateProdutoDto: UpdateProdutoDto,
+    @Req() req:any,
   ) {
-    return this.produtosService.update(id, updateProdutoDto, empresaId);
+    return this.produtosService.update(id, updateProdutoDto, empresaId,req.user.funcionarioId);
   }
 
   @ApiOperation({

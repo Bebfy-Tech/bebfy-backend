@@ -1,3 +1,4 @@
+import {registrarPreco} from '../historico-precos';
 import { BadRequestException, ConflictException, Injectable, NotFoundException } from '@nestjs/common';
 import { Prisma } from '@prisma/client';
 import { PrismaService } from '../../core/prisma/prisma.service';
@@ -176,6 +177,7 @@ export class ComprasService {
         if (i.numeroLote?.trim()||i.validade) await tx.loteProduto.create({data:{empresaId,produtoId:p.id,itemRecebimentoId:ir.id,quantidade:i.unidades,numeroLote:i.numeroLote?.trim()||null,dataVencimento:i.validade?dataCompra(i.validade):null}});
         await tx.movimentacaoEstoque.create({data:{empresaId,produtoId:p.id,tipo:'ENTRADA_COMPRA',quantidade:i.unidades,motivo:'Compra #'+c.codigoCompra+' / recebimento '+rec.id,observacao:dto.observacao.trim()}});
         await tx.historicoCusto.create({data:{produtoId:p.id,custoAnterior:p.precoCusto,custoNovo:novo}});
+        await registrarPreco(tx,p.id,'CUSTO','RECEBIMENTO',p.precoCusto,novo,operadorId,rec.id);
         await tx.itemCompra.update({where:{id:item.id},data:{unidadesRecebidas:{increment:i.unidades}}});
       }
       for (let n=0;n<parcelas.length;n++) await tx.contaPagar.create({data:{empresaId,fornecedorId:c.fornecedorId,recebimentoCompraId:rec.id,descricao:'Compra #'+c.codigoCompra+' / '+c.fornecedorNome,categoria:'COMPRA DE MERCADORIAS',...parcelas[n],grupoLancamento:parcelas.length>1?rec.id:null,parcela:parcelas.length>1?n+1:null,totalParcelas:parcelas.length>1?parcelas.length:null}});
@@ -227,6 +229,7 @@ export class ComprasService {
         if(!updated.count)throw new ConflictException('Produto alterado durante o estorno.');
         await tx.movimentacaoEstoque.create({data:{empresaId,produtoId:p.id,tipo:'AJUSTE_SAIDA',quantidade:i.unidades,motivo:'Estorno compra #'+c.codigoCompra+' / recebimento '+r.id,observacao:texto}});
         await tx.historicoCusto.create({data:{produtoId:p.id,custoAnterior:i.custoNovo,custoNovo:i.custoAnterior}});
+        await registrarPreco(tx,p.id,'CUSTO','ESTORNO',i.custoNovo,i.custoAnterior,operadorId,r.id);
         await tx.itemCompra.update({where:{id:pedido.id},data:{unidadesRecebidas:{decrement:i.unidades}}});
       }
       const rec=await tx.recebimentoCompra.updateMany({where:{id:r.id,empresaId,compraId:id,estornadoEm:null},data:{estornadoEm:new Date(),estornadoPor:operadorId,motivoEstorno:texto}});
