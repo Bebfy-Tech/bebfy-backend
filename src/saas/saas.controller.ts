@@ -195,8 +195,8 @@ export class SaasController {
   // NOVO: Rota POST para incluir uma nova empresa cliente no SaaS
   @UseGuards(SaasPermissionGuard('EMPRESAS'))
   @Post('empresas')
-  criarEmpresa(@Body() dto: CriarEmpresaDto) {
-    return this.saasService.criarEmpresa(dto);
+  criarEmpresa(@Body() dto: CriarEmpresaDto,@Req() req:any) {
+    return this.saasService.criarEmpresa(dto,req.saasUser.id);
   }
 
   @UseGuards(SaasPermissionGuard('EMPRESAS'))
@@ -234,12 +234,17 @@ export class SaasController {
   }
 
   @UseGuards(SaasPermissionGuard('EMPRESAS'))
+  @Get('empresas/:id/assinatura/historico')
+  historicoAssinatura(@Param('id',ParseIntPipe) id:number,@Query('pagina') pagina?:string){return this.saasService.historicoAssinatura(id,pagina);}
+
+  @UseGuards(SaasPermissionGuard('EMPRESAS'))
   @Patch('empresas/:id/status')
   alterarStatusEmpresa(
     @Param('id', ParseIntPipe) id: number,
     @Body() dto: AlterarStatusEmpresaDto,
+    @Req() req:any,
   ) {
-    return this.saasService.alterarStatusEmpresa(id, dto.status);
+    return this.saasService.alterarStatusEmpresa(id, dto.status,req.saasUser.id);
   }
 
   @UseGuards(SaasPermissionGuard('EMPRESAS'))
@@ -329,7 +334,8 @@ export class SaasController {
   alterarPlanoEmpresa(
     @Param('id', ParseIntPipe) id: number,
     @Body() dto: AlterarPlanoDto,
+    @Req() req:any,
   ) {
-    return this.saasService.alterarPlanoEmpresa(id, dto.planoId);
+    return this.saasService.alterarPlanoEmpresa(id, dto.planoId,req.saasUser.id);
   }
 }

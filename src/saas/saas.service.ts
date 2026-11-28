@@ -52,7 +52,7 @@ export class SaasService {
     return { subdominio, disponivel: false, sugestoes: candidatos.filter(s => !ocupados.has(s)).slice(0, 3) };
   }
 
-  async criarEmpresa(dto: CriarEmpresaDto) {
+  async criarEmpresa(dto: CriarEmpresaDto, operadorId?:string) {
     const documento = dto.documento.replace(/\D/g, '');
     const subdominio = dto.subdominio.trim().toLowerCase();
     if (RESERVED_SLUGS.has(subdominio)) {
@@ -122,6 +122,7 @@ export class SaasService {
         },
         select: { id: true, nome: true, cargo: true, codigo: true },
       });
+      if(operadorId) await tx.saasFinanceiroEvento.create({data:{empresaId:empresa.id,operadorId,acao:'ASSINATURA_CRIADA',descricao:'Plano '+plano.nome+' (#'+plano.id+') · R$ '+plano.precoMensal.toFixed(2)+' / mês · Em teste'}});
       return { empresa, responsavel };
     });
   }
@@ -773,12 +774,31 @@ export class SaasService {
     });
   }
 
-  async alterarStatusEmpresa(id: number, status: StatusEmpresa) {
-    await this.buscarEmpresaPorId(id);
+  async historicoAssinatura(empresaId:number,paginaRaw:unknown){
+    const pagina=Number(paginaRaw??1);
+    if(!Number.isSafeInteger(pagina)||pagina<1||pagina>1000000)throw new BadRequestException('Página inválida.');
+    return this.prisma.$transaction(async tx=>{
+      const empresa=await tx.empresa.findUnique({where:{id:empresaId},select:{id:true,status:true,testeAte:true,plano:{select:{id:true,nome:true,precoMensal:true}}}});
+      if(!empresa)throw new NotFoundException('Distribuidora não encontrada.');
+      const where={empresaId,acao:{in:['ASSINATURA_CRIADA','ASSINATURA_PLANO_ALTERADO','ASSINATURA_STATUS_ALTERADO','PRORROGACAO_TESTE']}};
+      const total=await tx.saasFinanceiroEvento.count({where});
+      const atual=Math.min(pagina,Math.max(1,Math.ceil(total/20)));
+      const itens=await tx.saasFinanceiroEvento.findMany({where,orderBy:[{criadoEm:'desc'},{id:'desc'}],skip:(atual-1)*20,take:20});
+      const operadores=await tx.saasOperador.findMany({where:{id:{in:[...new Set(itens.map(i=>i.operadorId))]}},select:{id:true,nome:true}});
+      const nomes=new Map(operadores.map(o=>[o.id,o.nome]));
+      return {empresa,total,pagina:atual,limite:20,itens:itens.map(i=>({...i,operadorNome:nomes.get(i.operadorId)??null}))};
+    },{isolationLevel:Prisma.TransactionIsolationLevel.RepeatableRead});
+  }
 
-    return this.prisma.empresa.update({
-      where: { id },
-      data: { status, ...(status==='EM_TESTE'?{testeAte:new Date(Date.now()+14*86400000)}:{}) },
+  async alterarStatusEmpresa(id: number, status: StatusEmpresa, operadorId?:string) {
+    return this.prisma.$transaction(async tx=>{
+      await tx.$queryRaw`SELECT id FROM empresas WHERE id=${id} FOR UPDATE`;
+      const atual=await tx.empresa.findUnique({where:{id}});
+      if(!atual)throw new NotFoundException('Distribuidora não encontrada.');
+      if(atual.status===status)return atual;
+      const empresa=await tx.empresa.update({where:{id},data:{status,...(status==='EM_TESTE'?{testeAte:new Date(Date.now()+14*86400000)}:{})}});
+      if(operadorId)await tx.saasFinanceiroEvento.create({data:{empresaId:id,operadorId,acao:'ASSINATURA_STATUS_ALTERADO',descricao:atual.status+' → '+status}});
+      return empresa;
     });
   }
 
@@ -892,7 +912,7 @@ export class SaasService {
     },{isolationLevel:Prisma.TransactionIsolationLevel.RepeatableRead});
   }
 
-  async alterarPlanoEmpresa(empresaId: number, planoId: number) {
+  async alterarPlanoEmpresa(empresaId: number, planoId: number, operadorId?:string) {
     await this.buscarEmpresaPorId(empresaId);
 
     const plano = await this.prisma.plano.findUnique({
@@ -904,9 +924,13 @@ export class SaasService {
     }
 
     return this.prisma.$transaction(async tx => {
-      const atual = await tx.empresa.findUniqueOrThrow({where:{id:empresaId},select:{planoId:true}});
+      await tx.$queryRaw`SELECT id FROM empresas WHERE id=${empresaId} FOR UPDATE`;
+      const atual = await tx.empresa.findUniqueOrThrow({where:{id:empresaId},select:{planoId:true,plano:{select:{nome:true,precoMensal:true}}}});
       // A plan switch deliberately resets old entitlements, including add-ons.
-      if(atual.planoId !== planoId) await tx.empresaModulo.deleteMany({where:{empresaId}});
+      if(atual.planoId !== planoId){
+        await tx.empresaModulo.deleteMany({where:{empresaId}});
+        if(operadorId)await tx.saasFinanceiroEvento.create({data:{empresaId,operadorId,acao:'ASSINATURA_PLANO_ALTERADO',descricao:(atual.plano?atual.plano.nome+' (#'+atual.planoId+') · R$ '+atual.plano.precoMensal.toFixed(2):'Sem plano')+' → '+plano.nome+' (#'+plano.id+') · R$ '+plano.precoMensal.toFixed(2)+' / mês'}});
+      }
       return tx.empresa.update({where:{id:empresaId},data:{planoId},include:{plano:true,modulosAtivos:true}});
     });
   }
