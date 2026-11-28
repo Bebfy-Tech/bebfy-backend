@@ -65,8 +65,9 @@ export class CaixaController {
     @CurrentTenant() empresaId: number,
     @Param('id') id: string,
     @Body() movimentacaoDto: MovimentacaoCaixaDto,
+    @Req() req:any,
   ) {
-    return this.caixaService.adicionarMovimentacao(empresaId, id, movimentacaoDto);
+    return this.caixaService.adicionarMovimentacao(empresaId, id, movimentacaoDto,req.user.funcionarioId);
   }
 
   @ApiOperation({

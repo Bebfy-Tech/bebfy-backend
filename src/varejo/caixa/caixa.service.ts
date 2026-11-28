@@ -1,7 +1,9 @@
+import {iniciarOperacao} from '../../common/idempotencia';
 import {
   Injectable,
   NotFoundException,
   BadRequestException,
+  ConflictException,
 } from '@nestjs/common';
 import { PrismaService } from '../../core/prisma/prisma.service';
 import { AbrirCaixaDto } from './dto/abrir-caixa.dto';
@@ -29,9 +31,14 @@ export class CaixaService {
     empresaId: number,
     caixaId: string,
     movimentacaoDto: MovimentacaoCaixaDto,
+    funcionarioId?:string,
   ) {
     if(!Number.isFinite(movimentacaoDto.valor)||movimentacaoDto.valor<=0)throw new BadRequestException('Valor da movimentação deve ser positivo.');
-    const caixa = await this.prisma.caixa.findFirst({
+    return this.prisma.$transaction(async tx => {
+    const {chaveOperacao,...dados}=movimentacaoDto;
+    const op=await iniciarOperacao(tx,empresaId,'MOVIMENTACAO_CAIXA',chaveOperacao,{...dados,caixaId,funcionarioId});
+    if(op?.recursoId){const anterior=await tx.movimentacaoCaixa.findFirst({where:{id:op.recursoId,caixaId,caixa:{empresaId}}});if(!anterior)throw new ConflictException('Movimentação anterior indisponível.');return anterior;}
+    const caixa = await tx.caixa.findFirst({
       where: { 
         empresaId,
         id: caixaId,
@@ -52,7 +59,6 @@ export class CaixaService {
       );
     }
 
-    return this.prisma.$transaction(async tx => {
       const bloqueio = await tx.caixa.updateMany({
         where: { id: caixaId, empresaId, status: StatusCaixa.ABERTO },
         data: { status: StatusCaixa.ABERTO },
@@ -60,7 +66,7 @@ export class CaixaService {
       if (bloqueio.count !== 1) {
         throw new BadRequestException('Caixa fechado antes da movimentação.');
       }
-      return tx.movimentacaoCaixa.create({
+      const movimento=await tx.movimentacaoCaixa.create({
         data: {
           caixaId,
           tipo: movimentacaoDto.tipo,
@@ -69,6 +75,8 @@ export class CaixaService {
           observacao: movimentacaoDto.observacao,
         },
       });
+      if(op)await op.registrar(movimento.id);
+      return movimento;
     });
   }
 

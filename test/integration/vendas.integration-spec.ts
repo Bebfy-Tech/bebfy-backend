@@ -98,6 +98,16 @@ describe('PDV em PostgreSQL: isolamento, concorrência e caixa', () => {
     await vendas.cancelarVenda(empresaId,a!.id);
   });
 
+  it('reenvia suprimento e sangria sem duplicar o caixa',async()=>{
+    const dto={tipo:'SUPRIMENTO' as const,valor:20,categoria:'Teste',chaveOperacao:randomUUID()};
+    const [a,b]=await Promise.all([caixaService.adicionarMovimentacao(empresaId,caixaId,dto,funcionarioId),caixaService.adicionarMovimentacao(empresaId,caixaId,dto,funcionarioId)]);
+    expect(a.id).toBe(b.id);
+    await expect(caixaService.adicionarMovimentacao(empresaId,caixaId,{...dto,valor:21},funcionarioId)).rejects.toThrow('Chave de operação');
+    const retirada={...dto,tipo:'SANGRIA' as const,chaveOperacao:randomUUID()};
+    const [x,y]=await Promise.all([caixaService.adicionarMovimentacao(empresaId,caixaId,retirada,funcionarioId),caixaService.adicionarMovimentacao(empresaId,caixaId,retirada,funcionarioId)]);
+    expect(x.id).toBe(y.id);
+  });
+
   it('congela o custo da venda mesmo após atualização do cadastro', async () => {
     const item = await prisma.itemVenda.findFirstOrThrow({where:{produtoId,venda:{empresaId}},include:{custoHistorico:true}});
     expect(item.custoHistorico?.custoUnitario.toString()).toBe('4.25');

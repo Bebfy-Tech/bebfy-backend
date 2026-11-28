@@ -1,8 +1,9 @@
 // Importamos os validadores e o Enum de Movimentação do Prisma
-import { IsEnum, IsNotEmpty, IsNumber, IsOptional, IsString, IsPositive } from 'class-validator';
+import { IsEnum, IsNotEmpty, IsNumber, IsOptional, IsString, IsPositive, IsUUID } from 'class-validator';
 import { TipoMovimentacaoCaixa } from '@prisma/client';
 
 export class MovimentacaoCaixaDto {
+  @IsOptional() @IsUUID('4') chaveOperacao?:string;
   // Tipo de movimentação: 'SUPRIMENTO' (entrada de dinheiro) ou 'SANGRIA' (retirada) - Obrigatório
   @IsEnum(TipoMovimentacaoCaixa, {
     message: 'O tipo deve ser SUPRIMENTO ou SANGRIA.',

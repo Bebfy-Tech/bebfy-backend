@@ -1,3 +1,4 @@
+import {iniciarOperacao} from '../common/idempotencia';
 import { BadRequestException, ConflictException, Injectable, NotFoundException } from '@nestjs/common';
 import { PrismaService } from '../core/prisma/prisma.service';
 import { CriarContaDto, BaixarContaDto } from './dto/criar-conta.dto';
@@ -61,7 +62,7 @@ export class FinanceiroService {
   await tx.baixaFinanceira.create({data:{...link,principal,juros,multa,desconto,forma:dto.forma,formaCadastroId:forma?.id,formaNome:forma?.nome,contaFinanceiraId:contaFinanceira?.id,contaFinanceiraNome:contaFinanceira?.nome,operadorId,observacao:dto.observacao?.trim()||null,chaveOperacao:dto.chaveOperacao}});
   return this.conta(tx,empresaId,tipo,id);
  }
- async baixar(empresaId:number,tipo:TipoConta,id:string,dto:BaixarContaDto,operadorId:string){return this.prisma.$transaction(tx=>this.registrarBaixa(tx,empresaId,tipo,id,dto,operadorId));}
+ async baixar(empresaId:number,tipo:TipoConta,id:string,dto:BaixarContaDto,operadorId:string){return this.prisma.$transaction(async tx=>{const {chaveOperacao,...dados}=dto;const op=await iniciarOperacao(tx,empresaId,'BAIXA_FINANCEIRA',chaveOperacao,{...dados,tipo,id,operadorId});if(op?.recursoId)return this.conta(tx,empresaId,tipo,id);const resultado=await this.registrarBaixa(tx,empresaId,tipo,id,dto,operadorId);if(op)await op.registrar(id);return resultado;});}
  async alterarStatus(empresaId:number,tipo:TipoConta,id:string,status:'PAGO'|'CANCELADO',operadorId?:string){
   return this.prisma.$transaction(async tx=>{
    const c=await this.conta(tx,empresaId,tipo,id);
