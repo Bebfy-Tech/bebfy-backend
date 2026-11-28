@@ -6,15 +6,19 @@ import { CurrentTenant } from '../../common/decorators/current-tenant.decorator'
 import { consultarModulos } from '../../common/modulos/plano-modulos';
 import { z } from 'zod';
 
-const leituraSchema=z.object({ids:z.array(z.string().regex(/^(estoque|lotes|pagar|receber):\d{4}-\d{2}-\d{2}$/)).min(1).max(4)}).strict();
+const leituraSchema=z.object({ids:z.array(z.string().regex(/^(?:(?:estoque|lotes|pagar|receber):\d{4}-\d{2}-\d{2}|aviso:[0-9a-f-]{36})$/i)).min(1).max(54)}).strict();
+type Alerta={id:string;categoria:string;titulo:string;quantidade?:number;rota?:string;mensagem?:string;publicadoEm?:string};
 const gestor=(cargo:string)=>['PROPRIETARIO','ADMINISTRADOR','GERENTE'].includes(cargo);
 
 @UseGuards(JwtAuthGuard,TenantGuard)
 @Controller('experiencia')
 export class ExperienciaController {
  constructor(private readonly prisma:PrismaService){}
- private async alertas(empresaId:number,cargo:string){
-  if(!gestor(cargo))return [];
+ private async alertas(empresaId:number,cargo:string):Promise<Alerta[]>{
+  const agoraAvisos=new Date();
+  const avisos=await this.prisma.saasAviso.findMany({where:{ativo:true,inicioEm:{lte:agoraAvisos},AND:[{OR:[{empresaId:null},{empresaId}]},{OR:[{fimEm:null},{fimEm:{gt:agoraAvisos}}]}]},orderBy:[{inicioEm:'desc'},{id:'desc'}],take:50});
+  const comunicados:Alerta[]=avisos.map(a=>({id:'aviso:'+a.id,categoria:'Comunicados',titulo:a.titulo,mensagem:a.mensagem,publicadoEm:a.inicioEm.toISOString()}));
+  if(!gestor(cargo))return comunicados;
   const modulos=await consultarModulos(this.prisma,empresaId);
   const agora=new Date(), dia=agora.toISOString().slice(0,10), limite=new Date(agora.getTime()+30*86400000);
   const [estoque,lotes,pagar,receber]=await Promise.all([
@@ -23,12 +27,13 @@ export class ExperienciaController {
    this.prisma.contaPagar.count({where:{empresaId,status:'PENDENTE',dataVencimento:{lt:agora}}}),
    this.prisma.contaReceber.count({where:{empresaId,status:'PENDENTE',dataVencimento:{lt:agora}}}),
   ]);
-  return [
+  const operacionais=[
    {id:'estoque:'+dia,categoria:'Estoque',titulo:'Produtos no estoque mínimo',quantidade:estoque,rota:'produtos'},
    {id:'lotes:'+dia,categoria:'Validade',titulo:'Lotes vencidos ou a vencer em 30 dias',quantidade:lotes,rota:'lotes'},
    {id:'pagar:'+dia,categoria:'Financeiro',titulo:'Contas a pagar vencidas',quantidade:pagar,rota:'financeiro'},
    {id:'receber:'+dia,categoria:'Financeiro',titulo:'Contas a receber vencidas',quantidade:receber,rota:'financeiro'},
   ].filter(a=>a.quantidade>0);
+  return [...comunicados,...operacionais];
  }
  @Get('notificacoes')
  async notificacoes(@CurrentTenant() empresaId:number,@Req() req:any){

@@ -84,6 +84,7 @@ model Empresa {
   historicoLiberacoes  SaasLiberacaoAcesso[]
   cobrancasSaas       SaasCobranca[]
   eventosFinanceiros  SaasFinanceiroEvento[]
+  avisosSaas          SaasAviso[]
   anexosFinanceiros    SaasAnexoFinanceiro[]
   chamadosSuporte     SaasChamado[]
   configuracaoCobrancaSaas SaasConfiguracaoCobranca?
@@ -1338,4 +1339,21 @@ model ItemVendaCusto {
   itemVenda ItemVenda @relation(fields: [itemVendaId], references: [id], onDelete: Cascade)
   custoUnitario Decimal
   criadoEm DateTime @default(now())
+}
+
+model SaasAviso {
+ id String @id @default(uuid())
+ empresaId Int?
+ empresa Empresa? @relation(fields:[empresaId], references:[id], onDelete:Cascade)
+ titulo String @db.VarChar(120)
+ mensagem String @db.VarChar(2000)
+ categoria String @db.VarChar(30)
+ ativo Boolean @default(true)
+ inicioEm DateTime @default(now())
+ fimEm DateTime?
+ operadorId String
+ criadoEm DateTime @default(now())
+ @@index([ativo,inicioEm])
+ @@index([empresaId,criadoEm])
+ @@map("saas_avisos")
 }

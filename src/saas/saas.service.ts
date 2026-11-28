@@ -1,3 +1,4 @@
+import { z } from 'zod';
 import { consultaAuditoria } from './auditoria-consulta';
 import { consultaEmpresas } from './empresas-consulta';
 import { inicializarUnidades } from '../produtos/unidades-medida';
@@ -27,6 +28,31 @@ const RESERVED_SLUGS = new Set([
 @Injectable()
 export class SaasService {
   constructor(private readonly prisma: PrismaService) {}
+
+  async listarAvisos(raw:unknown){
+    const pagina=Number(raw??1);
+    if(!Number.isSafeInteger(pagina)||pagina<1||pagina>1000000)throw new BadRequestException('Página inválida.');
+    return this.prisma.$transaction(async tx=>{
+      const total=await tx.saasAviso.count();
+      const atual=Math.min(pagina,Math.max(1,Math.ceil(total/20)));
+      const itens=await tx.saasAviso.findMany({orderBy:[{criadoEm:'desc'},{id:'desc'}],skip:(atual-1)*20,take:20,include:{empresa:{select:{nomeFantasia:true}}}});
+      return {itens,total,pagina:atual,limite:20};
+    },{isolationLevel:Prisma.TransactionIsolationLevel.RepeatableRead});
+  }
+  async criarAviso(operadorId:string,body:unknown){
+    const dto=z.object({titulo:z.string().trim().min(3).max(120),mensagem:z.string().trim().min(5).max(2000),categoria:z.enum(['MANUTENCAO','ATUALIZACAO','NOVIDADE','GERAL']),empresaId:z.number().int().positive().nullable(),inicioEm:z.string().datetime().optional(),fimEm:z.string().datetime().nullable().optional()}).strict().safeParse(body);
+    if(!dto.success)throw new BadRequestException('Dados do aviso inválidos.');
+    const d=dto.data,inicioEm=d.inicioEm?new Date(d.inicioEm):new Date(),fimEm=d.fimEm?new Date(d.fimEm):null;
+    if(fimEm&&(fimEm<=inicioEm||fimEm<=new Date()))throw new BadRequestException('O fim deve ser posterior ao início e ao momento atual.');
+    if(d.empresaId!==null&&!await this.prisma.empresa.findUnique({where:{id:d.empresaId},select:{id:true}}))throw new NotFoundException('Distribuidora não encontrada.');
+    return this.prisma.saasAviso.create({data:{titulo:d.titulo,mensagem:d.mensagem,categoria:d.categoria,empresaId:d.empresaId,inicioEm,fimEm,operadorId}});
+  }
+  async desativarAviso(id:string){
+    if(!z.string().uuid().safeParse(id).success)throw new BadRequestException('Aviso inválido.');
+    const r=await this.prisma.saasAviso.updateMany({where:{id},data:{ativo:false}});
+    if(!r.count)throw new NotFoundException('Aviso não encontrado.');
+    return {id,ativo:false};
+  }
 
   /** Advisory only: database unique constraints handle concurrent registrations. */
   async verificarEnderecoEmpresa(raw: string) {

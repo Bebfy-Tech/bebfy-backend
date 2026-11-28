@@ -39,6 +39,16 @@ import { CriarPlanoDto, AtualizarPlanoDto } from './dto/criar-plano.dto';
 export class SaasController {
   constructor(private readonly saasService: SaasService) {}
 
+  @UseGuards(SaasPermissionGuard('EMPRESAS'))
+  @Get('avisos')
+  listarAvisos(@Query('pagina') pagina?:string){return this.saasService.listarAvisos(pagina);}
+  @UseGuards(SaasPermissionGuard('EMPRESAS'))
+  @Post('avisos')
+  criarAviso(@Req() req:any,@Body() body:unknown){return this.saasService.criarAviso(req.saasUser.id,body);}
+  @UseGuards(SaasPermissionGuard('EMPRESAS'))
+  @Patch('avisos/:id/desativar')
+  desativarAviso(@Param('id') id:string){return this.saasService.desativarAviso(id);}
+
   @UseGuards(SaasPermissionGuard('FUNCIONARIOS'))
   @Get('auditoria/paginada')
   listarAuditoriaPaginada(@Query() query:unknown){
