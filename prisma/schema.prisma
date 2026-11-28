@@ -1357,3 +1357,24 @@ model SaasAviso {
  @@index([empresaId,criadoEm])
  @@map("saas_avisos")
 }
+
+model SaasTermo {
+ id Int @id @default(autoincrement())
+ titulo String @db.VarChar(120)
+ conteudo String
+ publicadoEm DateTime @default(now())
+ operadorId String
+ aceites SaasTermoAceite[]
+ @@map("saas_termos")
+}
+model SaasTermoAceite {
+ termoId Int
+ termo SaasTermo @relation(fields:[termoId],references:[id],onDelete:Restrict)
+ empresaId Int
+ usuarioId String
+ nomeResponsavel String
+ aceitoEm DateTime @default(now())
+ @@id([termoId,empresaId,usuarioId])
+ @@index([empresaId,usuarioId])
+ @@map("saas_termos_aceites")
+}

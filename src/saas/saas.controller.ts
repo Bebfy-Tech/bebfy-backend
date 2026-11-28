@@ -1,3 +1,4 @@
+import { ForbiddenException } from '@nestjs/common';
 import {
   Controller,
   Get,
@@ -38,6 +39,13 @@ import { CriarPlanoDto, AtualizarPlanoDto } from './dto/criar-plano.dto';
 @Controller('saas/admin')
 export class SaasController {
   constructor(private readonly saasService: SaasService) {}
+
+  @Get('termos')
+  listarTermos(@Req() req:any,@Query('pagina') pagina?:string){if(req.saasUser.cargo!=='SUPER_ADMIN')throw new ForbiddenException('Restrito ao administrador do SaaS.');return this.saasService.listarTermos(pagina);}
+  @Post('termos')
+  publicarTermo(@Req() req:any,@Body() body:unknown){if(req.saasUser.cargo!=='SUPER_ADMIN')throw new ForbiddenException('Restrito ao administrador do SaaS.');return this.saasService.publicarTermo(req.saasUser.id,body);}
+  @Get('termos/:id/aceites')
+  listarAceites(@Req() req:any,@Param('id',ParseIntPipe) id:number,@Query('pagina') pagina?:string){if(req.saasUser.cargo!=='SUPER_ADMIN')throw new ForbiddenException('Restrito ao administrador do SaaS.');return this.saasService.listarAceitesTermo(id,pagina);}
 
   @UseGuards(SaasPermissionGuard('EMPRESAS'))
   @Get('avisos')

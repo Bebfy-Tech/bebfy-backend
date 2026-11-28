@@ -1,3 +1,4 @@
+import { TermosService } from './termos.service';
 import {
   Controller,
   Post,
@@ -23,7 +24,15 @@ import { CurrentTenant } from '../../common/decorators/current-tenant.decorator'
 
 @Controller('auth')
 export class AuthController {
-  constructor(private readonly authService: AuthService) {}
+  constructor(private readonly authService: AuthService,private readonly termos:TermosService) {}
+
+  @UseGuards(JwtAuthGuard,TenantGuard)
+  @Get('termos')
+  consultarTermos(@Request() req:any){return this.termos.consultar(req.user.empresaId,req.user.id);}
+  @UseGuards(JwtAuthGuard,TenantGuard)
+  @Post('termos/aceite')
+  @HttpCode(HttpStatus.OK)
+  aceitarTermos(@Request() req:any,@Body() body:unknown){return this.termos.aceitar(req.user.empresaId,req.user.id,body);}
 
   // Login inicial e confirmação de troca de sessão compartilham a mesma janela.
   @Throttle({ strict: { limit: 10, ttl: 60000 } })

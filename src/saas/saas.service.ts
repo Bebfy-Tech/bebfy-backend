@@ -29,6 +29,28 @@ const RESERVED_SLUGS = new Set([
 export class SaasService {
   constructor(private readonly prisma: PrismaService) {}
 
+  private paginaTermos(raw:unknown){const n=Number(raw??1);if(!Number.isSafeInteger(n)||n<1||n>1000000)throw new BadRequestException('Página inválida.');return n;}
+  async listarTermos(raw:unknown){
+    const pagina=this.paginaTermos(raw);
+    const [total,itens]=await this.prisma.$transaction([this.prisma.saasTermo.count(),this.prisma.saasTermo.findMany({orderBy:{id:'desc'},skip:(pagina-1)*20,take:20,include:{_count:{select:{aceites:true}}}})]);
+    return {total,itens,pagina,limite:20};
+  }
+  async publicarTermo(operadorId:string,body:unknown){
+    const dto=z.object({titulo:z.string().trim().min(3).max(120),conteudo:z.string().trim().min(20).max(50000)}).strict().safeParse(body);
+    if(!dto.success)throw new BadRequestException('Informe título e texto dos termos.');
+    return this.prisma.saasTermo.create({data:{...dto.data,operadorId}});
+  }
+  async listarAceitesTermo(termoId:number,raw:unknown){
+    const pagina=this.paginaTermos(raw);
+    if(!await this.prisma.saasTermo.findUnique({where:{id:termoId},select:{id:true}}))throw new NotFoundException('Versão não encontrada.');
+    const where={termoId};
+    const [total,itens]=await this.prisma.$transaction([this.prisma.saasTermoAceite.count({where}),this.prisma.saasTermoAceite.findMany({where,orderBy:[{aceitoEm:'desc'},{empresaId:'asc'},{usuarioId:'asc'}],skip:(pagina-1)*20,take:20})]);
+    const empresas=await this.prisma.empresa.findMany({where:{id:{in:[...new Set(itens.map(a=>a.empresaId))]}},select:{id:true,nomeFantasia:true}});
+    const nomes=new Map(empresas.map(e=>[e.id,e.nomeFantasia]));
+    return {total,pagina,limite:20,itens:itens.map(a=>({...a,empresaNome:nomes.get(a.empresaId)??null}))};
+  }
+
+
   async listarAvisos(raw:unknown){
     const pagina=Number(raw??1);
     if(!Number.isSafeInteger(pagina)||pagina<1||pagina>1000000)throw new BadRequestException('Página inválida.');
