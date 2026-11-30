@@ -507,7 +507,7 @@ model ProdutoEmbalagem {
   id String @id @default(uuid())
   empresaId Int
   produtoId Int
-  produto Produto @relation(fields:[empresaId,produtoId], references:[empresaId,id], onDelete:Cascade)
+  produto Produto @relation(fields:[empresaId,produtoId], references:[empresaId,id], onDelete:Cascade, map:"ProdutoEmbalagem_produto_fkey")
   nome String @db.VarChar(80)
   codigoBarras String? @db.VarChar(64)
   fatorConversao Int
@@ -1433,4 +1433,13 @@ model NotificacaoHistorico {
  @@id([empresaId,usuarioId,chave])
  @@index([empresaId,usuarioId,registradoEm])
  @@map("notificacoes_historico")
+}
+
+// Registro compartilhado mantido por triggers PostgreSQL para impedir colisões entre tabelas.
+model RegistroCodigoBarras {
+  empresaId Int
+  codigoBarras String
+  origem String
+  origemId String
+  @@id([empresaId,codigoBarras])
 }
