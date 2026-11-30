@@ -4,7 +4,7 @@ import { NomeModulo } from '@prisma/client';
 import { ForbiddenException } from '@nestjs/common';
 import { Reflector } from '@nestjs/core';
 import { ExigirModulo, ModuloAtivoGuard } from './modulo-ativo.guard';
-import { resolverModulos, MODULOS_PADRAO, MODULOS_IMPLEMENTADOS, MODULOS_PENDENTES } from '../modulos/plano-modulos';
+import { resolverModulos, MODULOS_PADRAO, MODULOS_IMPLEMENTADOS, MODULOS_PENDENTES, aplicarDependencias, MODULOS_PREVISTOS_POR_PLANO, MODULOS_ADICIONAIS } from '../modulos/plano-modulos';
 class TestEndpoint { @ExigirModulo('FIADOS') action() {} }
 function context(empresaId?: number): any { return {getHandler:()=>TestEndpoint.prototype.action,getClass:()=>TestEndpoint,switchToHttp:()=>({getRequest:()=>({user:{empresaId}})})}; }
 function guard(plano: any, modulosAtivos: any[] = []) {
@@ -26,5 +26,28 @@ describe('Acesso por plano e exceção',()=>{
     const efetivos=resolverModulos({plano:{modulosPadrao:Object.values(NomeModulo)},modulosAtivos:MODULOS_PENDENTES.map(modulo=>({modulo,ativo:true}))});
     for(const modulo of MODULOS_PENDENTES) expect(efetivos[modulo]).toBe(false);
     for(const modulo of MODULOS_IMPLEMENTADOS) expect(efetivos[modulo]).toBe(true);
+  });
+  it('bloqueia dependências transitivas sem afetar os módulos independentes',()=>{
+    const acesso=Object.fromEntries(Object.values(NomeModulo).map(m=>[m,true])) as Record<NomeModulo,boolean>;
+    acesso.TABELA_PRECO_VOLUME=false;
+    const efetivo=aplicarDependencias(acesso);
+    expect(efetivo.PEDIDOS_ATACADO).toBe(false);
+    expect(efetivo.PORTAL_B2B).toBe(false);
+    expect(efetivo.ROTAS_CAMINHOES).toBe(false);
+    expect(efetivo.VENDEDORES_EXTERNOS).toBe(false);
+    expect(efetivo.CREDITO_B2B).toBe(true);
+    expect(efetivo.CAIXA_PDV).toBe(true);
+    acesso.TABELA_PRECO_VOLUME=true;
+    expect(aplicarDependencias(acesso).PORTAL_B2B).toBe(true);
+    acesso.CAIXA_PDV=false;
+    expect(aplicarDependencias(acesso).OPERACAO_OFFLINE).toBe(false);
+    acesso.ESTOQUE_LOTES=false;
+    expect(aplicarDependencias(acesso).MULTI_DEPOSITOS).toBe(false);
+  });
+  it('separa catálogo comercial futuro de planos contratáveis e adicionais',()=>{
+    expect(MODULOS_PREVISTOS_POR_PLANO.ATACADO_FULL).toHaveLength(11);
+    expect(MODULOS_PADRAO.ATACADO_FULL).toHaveLength(7);
+    expect(MODULOS_ADICIONAIS).toHaveLength(5);
+    for(const modulo of MODULOS_ADICIONAIS) expect(MODULOS_PREVISTOS_POR_PLANO.ATACADO_FULL).not.toContain(modulo);
   });
 });
