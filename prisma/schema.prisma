@@ -129,6 +129,7 @@ model Empresa {
   logsAuditoria        LogAuditoria[]
   operacoesIdempotentes OperacaoIdempotente[]
   sugestoesCatalogo SugestaoCatalogo[]
+  depositos Deposito[]
 
   @@map("empresas")
 }
@@ -389,6 +390,8 @@ model Funcionario {
   caixasFechados Caixa[]     @relation("OperadorCaixa")
   entregas Venda[] @relation("EntregadorVenda")
 
+  acessosDeposito AcessoDeposito[]
+  @@unique([empresaId,id])
   @@unique([empresaId, cpf])
   @@unique([empresaId, codigo])
 }
@@ -496,6 +499,8 @@ model Produto {
   movimentacoesCasco MovimentacaoCasco[]
 
   embalagens ProdutoEmbalagem[]
+  saldosDeposito SaldoDeposito[]
+  itensTransferencia ItemTransferenciaDeposito[]
   catalogoBebidaId String?
   catalogoBebida CatalogoBebida? @relation(fields:[catalogoBebidaId],references:[id],onDelete:Restrict)
   @@unique([empresaId,catalogoBebidaId])
@@ -1532,4 +1537,86 @@ model CatalogoEvento {
  novo Json?
  criadoEm DateTime @default(now())
  @@index([catalogoId,criadoEm,id])
+}
+
+model Deposito {
+ id String @id @default(uuid())
+ empresaId Int
+ empresa Empresa @relation(fields:[empresaId],references:[id],onDelete:Cascade)
+ codigo String @db.VarChar(30)
+ nome String @db.VarChar(120)
+ endereco String? @db.VarChar(300)
+ responsavel String? @db.VarChar(120)
+ principal Boolean @default(false)
+ ativo Boolean @default(true)
+ permiteVenda Boolean @default(true)
+ permiteCompra Boolean @default(true)
+ criadoEm DateTime @default(now())
+ atualizadoEm DateTime @updatedAt
+ saldos SaldoDeposito[]
+ acessos AcessoDeposito[]
+ saidas TransferenciaDeposito[] @relation("TransferenciaOrigem")
+ entradas TransferenciaDeposito[] @relation("TransferenciaDestino")
+ @@unique([empresaId,id])
+ @@unique([empresaId,codigo])
+ @@index([empresaId,ativo])
+}
+model SaldoDeposito {
+ empresaId Int
+ depositoId String
+ produtoId Int
+ quantidade Int @default(0)
+ deposito Deposito @relation(fields:[empresaId,depositoId],references:[empresaId,id],onDelete:Cascade)
+ produto Produto @relation(fields:[empresaId,produtoId],references:[empresaId,id],onDelete:Cascade)
+ @@id([empresaId,depositoId,produtoId])
+ @@index([empresaId,produtoId])
+}
+model AcessoDeposito {
+ empresaId Int
+ depositoId String
+ funcionarioId String
+ permissoes String[] @default([])
+ deposito Deposito @relation(fields:[empresaId,depositoId],references:[empresaId,id],onDelete:Cascade)
+ funcionario Funcionario @relation(fields:[empresaId,funcionarioId],references:[empresaId,id],onDelete:Cascade)
+ @@id([empresaId,depositoId,funcionarioId])
+ @@index([empresaId,funcionarioId])
+}
+model TransferenciaDeposito {
+ id String @id @default(uuid())
+ empresaId Int
+ origemId String
+ destinoId String
+ origem Deposito @relation("TransferenciaOrigem",fields:[empresaId,origemId],references:[empresaId,id],onDelete:Restrict)
+ destino Deposito @relation("TransferenciaDestino",fields:[empresaId,destinoId],references:[empresaId,id],onDelete:Restrict)
+ status String @default("SOLICITADA")
+ observacao String? @db.VarChar(500)
+ criadoEm DateTime @default(now())
+ atualizadoEm DateTime @updatedAt
+ itens ItemTransferenciaDeposito[]
+ eventos EventoTransferenciaDeposito[]
+ @@unique([empresaId,id])
+ @@index([empresaId,status,criadoEm])
+}
+model ItemTransferenciaDeposito {
+ id String @id @default(uuid())
+ empresaId Int
+ transferenciaId String
+ produtoId Int
+ quantidade Int
+ recebida Int @default(0)
+ transferencia TransferenciaDeposito @relation(fields:[empresaId,transferenciaId],references:[empresaId,id],onDelete:Cascade)
+ produto Produto @relation(fields:[empresaId,produtoId],references:[empresaId,id],onDelete:Restrict)
+ @@unique([transferenciaId,produtoId])
+ @@index([empresaId,produtoId])
+}
+model EventoTransferenciaDeposito {
+ id String @id @default(uuid())
+ empresaId Int
+ transferenciaId String
+ funcionarioId String
+ acao String
+ detalhes Json?
+ criadoEm DateTime @default(now())
+ transferencia TransferenciaDeposito @relation(fields:[empresaId,transferenciaId],references:[empresaId,id],onDelete:Cascade)
+ @@index([empresaId,transferenciaId,criadoEm])
 }
