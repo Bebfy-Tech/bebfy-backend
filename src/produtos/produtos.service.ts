@@ -268,7 +268,7 @@ export class ProdutosService {
       await tx.$queryRaw`SELECT "id" FROM "Produto" WHERE "id"=${id} AND "empresaId"=${empresaId} FOR UPDATE`;
       const old=await tx.produto.findFirst({where:{id,empresaId,ativo:true}});
       if(!old)throw new NotFoundException('Produto não encontrado nesta empresa.');
-      if(updateProdutoDto.estoqueAtual!==undefined&&updateProdutoDto.estoqueAtual!==old.estoqueAtual){const lotes=await tx.loteProduto.aggregate({where:{empresaId,produtoId:id},_sum:{quantidade:true}});if(updateProdutoDto.estoqueAtual<(lotes._sum.quantidade??0))throw new BadRequestException('Saldo inferior aos lotes cadastrados. Utilize inventário.');}
+      if(updateProdutoDto.estoqueAtual!==undefined&&updateProdutoDto.estoqueAtual!==old.estoqueAtual){const depositoEmpresa=await tx.empresa.findUniqueOrThrow({where:{id:empresaId},select:{modulosAtivos:{where:{modulo:'MULTI_DEPOSITOS',ativo:true},select:{modulo:true}},plano:{select:{modulosPadrao:true}}}});if(depositoEmpresa.modulosAtivos.length||depositoEmpresa.plano?.modulosPadrao.includes('MULTI_DEPOSITOS'))throw new BadRequestException('Ajuste o estoque pelo depósito, não pela ficha do produto.');const lotes=await tx.loteProduto.aggregate({where:{empresaId,produtoId:id},_sum:{quantidade:true}});if(updateProdutoDto.estoqueAtual<(lotes._sum.quantidade??0))throw new BadRequestException('Saldo inferior aos lotes cadastrados. Utilize inventário.');}
       await inicializarUnidades(tx,empresaId);
       const dados=await this.validarUnidades(tx,empresaId,updateProdutoDto,old);
       const produto=await tx.produto.update({where:{id},data:{...updateProdutoDto,...dados}});

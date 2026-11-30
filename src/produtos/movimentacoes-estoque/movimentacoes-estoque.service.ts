@@ -1,3 +1,4 @@
+import {depositoAjuste,saldoOperacao} from '../depositos/operacao-deposito';
 import {consultarModulos} from '../../common/modulos/plano-modulos';
 import {travarProduto,baixarLotes} from '../lotes/rastreabilidade';
 import {
@@ -13,7 +14,7 @@ export class MovimentacoesEstoqueService {
   constructor(private readonly prisma: PrismaService) {}
 
   // Registra a movimentação e atualiza o saldo do produto atomicamente
-  async create(empresaId: number, createDto: CreateMovimentacaoEstoqueDto) {
+  async create(empresaId: number, createDto: CreateMovimentacaoEstoqueDto,funcionarioId?:string) {
     // 1. Valida se o produto existe e pertence estritamente a esta empresa
     const produto = await this.prisma.produto.findFirst({
       where: { id: createDto.produtoId, empresaId },
@@ -45,9 +46,12 @@ export class MovimentacoesEstoqueService {
       await travarProduto(tx,empresaId,createDto.produtoId);
       const atual=await tx.produto.findFirst({where:{id:createDto.produtoId,empresaId}});
       if(!atual)throw new NotFoundException('Produto indisponível.');
-      const lotes=await tx.loteProduto.findMany({where:{empresaId,produtoId:atual.id}});
+      const deposito=await depositoAjuste(tx,empresaId,funcionarioId,createDto.depositoId);
+      const saldo=deposito?await saldoOperacao(tx,empresaId,deposito.id,atual.id):{quantidade:atual.estoqueAtual,disponivel:atual.estoqueAtual};
+      if(ehSaida&&saldo.disponivel<createDto.quantidade)throw new BadRequestException('Saldo disponível insuficiente neste depósito.');
+      const lotes=await tx.loteProduto.findMany({where:{empresaId,produtoId:atual.id,...(deposito?{depositoId:deposito.id}:{})}});
       const soma=lotes.reduce((n,l)=>n+l.quantidade,0);
-      if(soma>atual.estoqueAtual||lotes.some(l=>l.quantidade<0))throw new BadRequestException('Saldo dos lotes divergente. Conclua um inventário.');
+      if(soma>saldo.quantidade||lotes.some(l=>l.quantidade<0))throw new BadRequestException('Saldo dos lotes divergente. Conclua um inventário.');
       let alterados:{loteId:number;quantidade:number}[]=[];
       if(createDto.loteId!=null){
         if(!(await consultarModulos(tx,empresaId)).ESTOQUE_LOTES)throw new BadRequestException('Módulo de lotes desativado.');
@@ -57,7 +61,7 @@ export class MovimentacoesEstoqueService {
         const r=await tx.loteProduto.updateMany({where:{empresaId,produtoId:atual.id,id:lote.id,quantidade:lote.quantidade},data:{quantidade:{increment:ehSaida?-createDto.quantidade:createDto.quantidade}}});
         if(!r.count)throw new BadRequestException('Lote alterado. Atualize o estoque.');
         alterados=[{loteId:lote.id,quantidade:createDto.quantidade}];
-      }else if(ehSaida)alterados=await baixarLotes(tx,empresaId,atual.id,atual.estoqueAtual,createDto.quantidade);
+      }else if(ehSaida)alterados=await baixarLotes(tx,empresaId,atual.id,saldo.quantidade,createDto.quantidade,undefined,deposito?.id);
       const lotesMovimentados=alterados.map(a=>({loteId:a.loteId,quantidade:ehSaida?-a.quantidade:a.quantidade,numeroLote:lotes.find(l=>l.id===a.loteId)?.numeroLote??null,dataVencimento:lotes.find(l=>l.id===a.loteId)?.dataVencimento?.toISOString()??null}));
       const deltaEstoque = ehSaida
         ? -createDto.quantidade

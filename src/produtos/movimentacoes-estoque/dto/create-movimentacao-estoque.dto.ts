@@ -5,10 +5,13 @@ import {
   IsString,
   IsEnum,
   IsPositive,
+  MaxLength,
+  Max,
 } from 'class-validator';
 import { TipoMovimentacaoEstoque } from '@prisma/client';
 
 export class CreateMovimentacaoEstoqueDto {
+  @IsOptional() @IsString() @MaxLength(80) depositoId?:string;
   @IsOptional() @IsInt() @IsPositive() loteId?:number;
   // ID do produto que sofrerá a movimentação no estoque
   @IsInt({ message: 'O ID do produto deve ser um número inteiro.' })
@@ -23,7 +26,7 @@ export class CreateMovimentacaoEstoqueDto {
   // Quantidade de itens movimentados
   @IsInt({ message: 'A quantidade deve ser um número inteiro.' })
   @IsNotEmpty({ message: 'A quantidade é obrigatória.' })
-  @IsPositive()
+  @IsPositive() @Max(2147483647)
   quantidade: number;
 
   // Motivo / Justificativa da movimentação

@@ -5,6 +5,7 @@ import {
   Body,
   Param,
   UseGuards,
+  Req,
 } from '@nestjs/common';
 import {
   ApiTags,
@@ -39,8 +40,9 @@ export class MovimentacoesEstoqueController {
   create(
     @CurrentTenant() empresaId: number,
     @Body() createDto: CreateMovimentacaoEstoqueDto,
+    @Req() req:any,
   ) {
-    return this.movimentacoesService.create(empresaId, createDto);
+    return this.movimentacoesService.create(empresaId, createDto,req.user.funcionarioId);
   }
 
   @ApiOperation({

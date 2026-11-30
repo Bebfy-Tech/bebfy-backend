@@ -38,6 +38,15 @@ export class DepositosService{
   const custos=gestor(a)?null:await this.db.acessoDeposito.findMany({where:{empresaId:e,funcionarioId:a.funcionarioId,permissoes:{has:'CUSTO'}},select:{depositoId:true}});
   return {total,pagina:page,limite:50,itens:rows.map(x=>({...x,disponivel:x.quantidade-x.reservada,produto:{id:x.produto.id,nome:x.produto.nome,codigoBarras:x.produto.codigoBarras,...(!custos||custos.some(c=>c.depositoId===x.depositoId)?{precoCusto:x.produto.precoCusto}: {})}}))};
  }
+ async resumo(e:number,a:AtorDeposito){
+  const ds=await this.listar(e,a),ids=ds.map(d=>d.id);
+  const pendentes=await this.db.transferenciaDeposito.count({where:{empresaId:e,status:{notIn:['RECEBIDA','CANCELADA']},...this.filtroTransfer(a)}});
+  const transito=await this.db.itemTransferenciaDeposito.aggregate({where:{empresaId:e,transferencia:{status:{in:['EM_TRANSITO','PARCIAL']},...this.filtroTransfer(a)}},_sum:{quantidade:true,recebida:true}});
+  const custos=gestor(a)?ids:(await this.db.acessoDeposito.findMany({where:{empresaId:e,depositoId:{in:ids},funcionarioId:a.funcionarioId,permissoes:{has:'CUSTO'}},select:{depositoId:true}})).map(x=>x.depositoId);
+  const valores=custos.length?await this.db.$queryRaw<{depositoId:string;valor:Prisma.Decimal}[]>`SELECT s."depositoId",COALESCE(SUM(s."quantidade"*p."precoCusto"),0) AS valor FROM "SaldoDeposito" s JOIN "Produto" p ON p."empresaId"=s."empresaId" AND p."id"=s."produtoId" WHERE s."empresaId"=${e} AND s."depositoId" IN (${Prisma.join(custos)}) GROUP BY s."depositoId"`:[];
+  const fisico=ds.reduce((n,d)=>n+d.quantidade,0),reservado=ds.reduce((n,d)=>n+d.reservada,0);
+  return {depositosAtivos:ds.filter(d=>d.ativo).length,fisico,reservado,disponivel:fisico-reservado,emTransito:(transito._sum.quantidade??0)-(transito._sum.recebida??0),pendentes,valorEstoque:gestor(a)||custos.length===ids.length?valores.reduce((n,v)=>n.plus(v.valor),new Prisma.Decimal(0)):null,depositos:ds.map(d=>({...d,valor: custos.includes(d.id)?valores.find(v=>v.depositoId===d.id)?.valor??'0':null}))};
+ }
  private filtroTransfer(a:AtorDeposito):Prisma.TransferenciaDepositoWhereInput{return gestor(a)?{}:{OR:[{origem:this.visiveis(a)},{destino:this.visiveis(a)}]}}
  async transferencias(e:number,a:AtorDeposito,p?:string){const page=pag(p),where={empresaId:e,...this.filtroTransfer(a)};const [total,itens]=await this.db.$transaction([this.db.transferenciaDeposito.count({where}),this.db.transferenciaDeposito.findMany({where,include,orderBy:[{criadoEm:'desc'},{id:'desc'}],skip:(page-1)*20,take:20})]);return {total,pagina:page,limite:20,itens}}
  async detalhe(e:number,a:AtorDeposito,id:string){const t=await this.db.transferenciaDeposito.findFirst({where:{empresaId:e,id,...this.filtroTransfer(a)},include:{...include,eventos:{orderBy:[{criadoEm:'asc'},{id:'asc'}]}}});if(!t)throw new NotFoundException('Transferência não encontrada.');return t}

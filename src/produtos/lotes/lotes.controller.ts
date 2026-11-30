@@ -7,6 +7,7 @@ import {
   Delete,
   UseGuards,
   ParseIntPipe,
+  Req,
 } from '@nestjs/common';
 import {
   ApiTags,
@@ -41,8 +42,9 @@ export class LotesController {
   create(
     @CurrentTenant() empresaId: number,
     @Body() createLoteDto: CreateLoteDto,
+    @Req() req:any,
   ) {
-    return this.lotesService.create(empresaId, createLoteDto);
+    return this.lotesService.create(empresaId, createLoteDto,req.user.funcionarioId);
   }
 
   @ApiOperation({
@@ -80,7 +82,8 @@ export class LotesController {
   remove(
     @CurrentTenant() empresaId: number,
     @Param('id', ParseIntPipe) id: number,
+    @Req() req:any,
   ) {
-    return this.lotesService.remove(empresaId, id);
+    return this.lotesService.remove(empresaId, id,req.user.funcionarioId);
   }
 }

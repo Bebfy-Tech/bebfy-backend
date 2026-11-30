@@ -54,6 +54,7 @@ export class InventariosService {
       if (await tx.inventarioEstoque.findFirst({ where: { empresaId, status: 'ABERTO',...(depositoId?{OR:[{depositoId},{depositoId:null}]}:{}) }, select: { id: true } }))
         throw new ConflictException('Já existe um inventário aberto nesta empresa.');
       const habilitado = await this.lotesAtivos(tx, empresaId);
+      if(!depositoId){const empresa=await tx.empresa.findUniqueOrThrow({where:{id:empresaId},select:{plano:{select:{modulosPadrao:true}},modulosAtivos:{select:{modulo:true,ativo:true}}}});if(resolverModulos(empresa).MULTI_DEPOSITOS)throw new BadRequestException('Selecione o depósito para inventário.');}
       if(depositoId){const empresa=await tx.empresa.findUniqueOrThrow({where:{id:empresaId},select:{plano:{select:{modulosPadrao:true}},modulosAtivos:{select:{modulo:true,ativo:true}}}});if(!resolverModulos(empresa).MULTI_DEPOSITOS)throw new BadRequestException('Módulo de depósitos indisponível.');if(!await tx.deposito.findFirst({where:{empresaId,id:depositoId,ativo:true}}))throw new NotFoundException('Depósito indisponível.');}
       const produtos = await tx.produto.findMany({ where: { empresaId, ativo: true }, take: LIMITE + 1,
         select: { id: true, nome: true, codigoBarras: true, estoqueAtual: true, atualizadoEm: true, lotes: { where: { empresaId,...(depositoId?{depositoId}:{}) }, select: loteSelect, orderBy: { id: 'asc' } } } });
@@ -125,6 +126,7 @@ export class InventariosService {
       if (!cancelar) {
         if (inv.itens.some(i => i.contagem === null)) throw new BadRequestException('Conclua todas as contagens antes do fechamento.');
         const depositoId=inv.depositoId;
+        if(!depositoId){const empresa=await tx.empresa.findUniqueOrThrow({where:{id:empresaId},select:{plano:{select:{modulosPadrao:true}},modulosAtivos:{select:{modulo:true,ativo:true}}}});if(resolverModulos(empresa).MULTI_DEPOSITOS)throw new ConflictException('Inventário legado: cancele e inicie a conferência por depósito.');}
         if(depositoId){if(!await tx.deposito.findFirst({where:{empresaId,id:depositoId,ativo:true}}))throw new ConflictException('Depósito inativo.');await definirDepositoOperacao(tx,depositoId);}
         const atuais = await tx.produto.findMany({ where: { empresaId, ativo: true }, select: { id: true, nome: true, estoqueAtual: true, atualizadoEm: true, _count: { select: { lotes: true } }, lotes: { where: { empresaId,...(depositoId?{depositoId}:{}) }, select: loteSelect, orderBy: { id: 'asc' } } } });
         const mapa = new Map(atuais.map(p => [p.id, p]));

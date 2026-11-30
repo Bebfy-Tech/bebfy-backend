@@ -1,7 +1,7 @@
 import {Type,Transform} from 'class-transformer';
 import {ArrayMaxSize,ArrayMinSize,ArrayUnique,IsArray,IsBoolean,IsIn,IsInt,IsOptional,IsString,Length,Matches,Max,MaxLength,Min,ValidateNested} from 'class-validator';
 const trim=()=>Transform(({value})=>typeof value==='string'?value.trim():value);
-export const PERMISSOES_DEPOSITO=['CONSULTAR','CUSTO','SOLICITAR','APROVAR','SEPARAR','DESPACHAR','RECEBER','DIVERGENCIA','CANCELAR','VENDER','COMPRAR'] as const;
+export const PERMISSOES_DEPOSITO=['CONSULTAR','CUSTO','SOLICITAR','APROVAR','SEPARAR','DESPACHAR','RECEBER','DIVERGENCIA','CANCELAR','VENDER','COMPRAR','AJUSTAR'] as const;
 export class DepositoDto{
  @trim() @Matches(/^[A-Za-z0-9_-]{1,30}$/) codigo:string;
  @trim() @IsString() @Length(1,120) nome:string;
@@ -12,7 +12,7 @@ export class DepositoDto{
  @IsBoolean() permiteCompra:boolean;
 }
 export class AcessoDepositoDto{
- @IsArray() @ArrayMaxSize(11) @ArrayUnique() @IsIn(PERMISSOES_DEPOSITO,{each:true}) permissoes:string[];
+ @IsArray() @ArrayMaxSize(12) @ArrayUnique() @IsIn(PERMISSOES_DEPOSITO,{each:true}) permissoes:string[];
 }
 export class ItemTransferenciaDto{
  @IsInt() @Min(1) produtoId:number;

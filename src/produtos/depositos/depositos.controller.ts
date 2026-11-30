@@ -11,6 +11,7 @@ import {AcessoDepositoDto,AcaoTransferenciaDto,CriarTransferenciaDto,DepositoDto
 export class DepositosController{
  constructor(private readonly svc:DepositosService){}
  @Get() listar(@CurrentTenant() e:number,@Req() r:any){return this.svc.listar(e,r.user)}
+ @Get('resumo') resumo(@CurrentTenant() e:number,@Req() r:any){return this.svc.resumo(e,r.user)}
  @Get('saldos') saldos(@CurrentTenant() e:number,@Req() r:any,@Query('depositoId') id?:string,@Query('q') q?:string,@Query('pagina') p?:string){return this.svc.saldos(e,r.user,id,q,p)}
  @Get('transferencias') transferencias(@CurrentTenant() e:number,@Req() r:any,@Query('pagina') p?:string){return this.svc.transferencias(e,r.user,p)}
  @Get('transferencias/:id') detalhe(@CurrentTenant() e:number,@Req() r:any,@Param('id') id:string){return this.svc.detalhe(e,r.user,id)}
