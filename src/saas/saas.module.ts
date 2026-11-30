@@ -1,3 +1,5 @@
+import { CatalogoAdminController } from '../catalogo/catalogo.controller';
+import { CatalogoService } from '../catalogo/catalogo.service';
 import { Module } from '@nestjs/common';
 import { JwtModule } from '@nestjs/jwt';
 import { SaasAuthService } from './saas-auth.service';
@@ -10,8 +12,8 @@ import { PrismaModule } from '../core/prisma/prisma.module';
 
 @Module({
   imports: [PrismaModule, JwtModule.register({ secret: process.env.JWT_SECRET, signOptions: { expiresIn: '8h' } })],
-  controllers: [SaasController, SaasAuthController, SaasStaffController],
-  providers: [SaasService, SaasAuthService, SaasAuthGuard, SaasAuditInterceptor],
+  controllers: [CatalogoAdminController, SaasController, SaasAuthController, SaasStaffController],
+  providers: [CatalogoService, SaasService, SaasAuthService, SaasAuthGuard, SaasAuditInterceptor],
   exports: [SaasService],
 })
 export class SaasModule {}

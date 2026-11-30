@@ -128,6 +128,7 @@ model Empresa {
   contasReceber        ContaReceber[]
   logsAuditoria        LogAuditoria[]
   operacoesIdempotentes OperacaoIdempotente[]
+  sugestoesCatalogo SugestaoCatalogo[]
 
   @@map("empresas")
 }
@@ -495,6 +496,9 @@ model Produto {
   movimentacoesCasco MovimentacaoCasco[]
 
   embalagens ProdutoEmbalagem[]
+  catalogoBebidaId String?
+  catalogoBebida CatalogoBebida? @relation(fields:[catalogoBebidaId],references:[id],onDelete:Restrict)
+  @@unique([empresaId,catalogoBebidaId])
 
   @@unique([empresaId, id])
   @@index([unidadeMedidaId])
@@ -1463,4 +1467,69 @@ model HistoricoEmbalagem {
   funcionarioNome String?
   criadoEm DateTime @default(now())
   @@index([empresaId,produtoId,embalagemId,criadoEm,id],map:"HistoricoEmbalagem_consulta_idx")
+}
+
+model CatalogoBebida {
+ id String @id @default(uuid())
+ nome String @db.VarChar(160)
+ marca String @db.VarChar(120)
+ fabricante String @db.VarChar(160)
+ categoria String @db.VarChar(120)
+ subcategoria String? @db.VarChar(120)
+ ml Int
+ unidadeMedida String @default("UN")
+ descricao String? @db.VarChar(1000)
+ ativo Boolean @default(true)
+ foto Bytes?
+ criadoEm DateTime @default(now())
+ atualizadoEm DateTime @updatedAt
+ codigos CatalogoCodigo[]
+ produtos Produto[]
+ sugestoes SugestaoCatalogo[]
+ @@index([ativo,nome])
+}
+model CatalogoCodigo {
+ id String @id @default(uuid())
+ catalogoId String
+ catalogo CatalogoBebida @relation(fields:[catalogoId],references:[id],onDelete:Cascade)
+ codigo String @db.VarChar(14)
+ gtin String @unique @db.VarChar(14)
+ nome String @db.VarChar(80)
+ fator Int
+ base Boolean @default(false)
+ @@index([catalogoId])
+}
+model CatalogoClassificacao {
+ id String @id @default(uuid())
+ tipo String
+ nome String @db.VarChar(160)
+ chave String @db.VarChar(160)
+ @@unique([tipo,chave])
+}
+model SugestaoCatalogo {
+ id String @id @default(uuid())
+ empresaId Int
+ empresa Empresa @relation(fields:[empresaId],references:[id],onDelete:Cascade)
+ funcionarioId String
+ dados Json
+ gtin String @db.VarChar(14)
+ status String @default("PENDENTE")
+ motivo String? @db.VarChar(500)
+ revisorId String?
+ catalogoId String?
+ catalogo CatalogoBebida? @relation(fields:[catalogoId],references:[id],onDelete:Restrict)
+ criadoEm DateTime @default(now())
+ revisadoEm DateTime?
+ @@index([empresaId,criadoEm])
+ @@index([status,criadoEm])
+}
+model CatalogoEvento {
+ id String @id @default(uuid())
+ catalogoId String?
+ operadorId String
+ acao String
+ anterior Json?
+ novo Json?
+ criadoEm DateTime @default(now())
+ @@index([catalogoId,criadoEm,id])
 }
