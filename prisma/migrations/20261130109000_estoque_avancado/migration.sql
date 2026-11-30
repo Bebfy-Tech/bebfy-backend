@@ -1,7 +1,7 @@
 ALTER TABLE "SaldoDeposito" ADD COLUMN "avariada" INTEGER NOT NULL DEFAULT 0, ADD COLUMN "quarentena" INTEGER NOT NULL DEFAULT 0, ADD COLUMN "minimo" INTEGER, ADD COLUMN "maximo" INTEGER;
 ALTER TABLE "LoteProduto" ADD COLUMN "avariada" INTEGER NOT NULL DEFAULT 0, ADD COLUMN "quarentena" INTEGER NOT NULL DEFAULT 0;
 ALTER TABLE "InventarioEstoque" ADD COLUMN "rotativo" BOOLEAN NOT NULL DEFAULT false;
-ALTER TABLE "SaldoDeposito" ADD CONSTRAINT "SaldoDeposito_estados_check" CHECK ("avariada">=0 AND "quarentena">=0 AND "reservada"::bigint+"avariada"+"quarentena"<="quantidade"), ADD CONSTRAINT "SaldoDeposito_limites_check" CHECK (("minimo" IS NULL OR "minimo">=0) AND ("maximo" IS NULL OR "maximo">=0) AND ("maximo" IS NULL OR "minimo" IS NULL OR "maximo">="minimo");
+ALTER TABLE "SaldoDeposito" ADD CONSTRAINT "SaldoDeposito_estados_check" CHECK ("avariada">=0 AND "quarentena">=0 AND "reservada"::bigint+"avariada"+"quarentena"<="quantidade"), ADD CONSTRAINT "SaldoDeposito_limites_check" CHECK (("minimo" IS NULL OR "minimo">=0) AND ("maximo" IS NULL OR "maximo">=0) AND ("maximo" IS NULL OR "minimo" IS NULL OR "maximo">="minimo"));
 ALTER TABLE "LoteProduto" ADD CONSTRAINT "LoteProduto_estados_check" CHECK ("avariada">=0 AND "quarentena">=0 AND ("avariada"::bigint+"quarentena"=0 OR "avariada"::bigint+"quarentena"<="quantidade"));
 -- Both product and lot state changes must agree at commit. Untracked blocked units
 -- cannot exceed the untracked physical balance. Existing stock without holds is unchanged.

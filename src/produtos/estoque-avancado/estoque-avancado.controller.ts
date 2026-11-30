@@ -17,6 +17,6 @@ function validar<T>(s:z.ZodType<T>,v:unknown):T{const r=s.safeParse(v);if(!r.suc
 export class EstoqueAvancadoController{
  constructor(private svc:EstoqueAvancadoService){}
  @Post('classificar') classificar(@CurrentTenant() e:number,@Req() r:any,@Body() d:unknown){return this.svc.classificar(e,r.user,validar(movimento,d))}
- @Patch('limites') limites(@CurrentTenant() e:number,@Req() r:any,@Body() d:unknown){return this.svc.limites(e,r.user,validar(limites,d))}
+ @Patch('limites') limites(@CurrentTenant() e:number,@Req() r:any,@Body() d:unknown){const v=validar(limites,d);return this.svc.limites(e,r.user,{depositoId:v.depositoId,produtoId:v.produtoId,minimo:v.minimo??null,maximo:v.maximo??null})}
  @Get('historico/:depositoId/:produtoId') historico(@CurrentTenant() e:number,@Req() r:any,@Param('depositoId') id:string,@Param('produtoId') p:string){const v=validar(posicao,{depositoId:id,produtoId:Number(p)});return this.svc.historico(e,r.user,v.depositoId,v.produtoId)}
 }
