@@ -1,7 +1,9 @@
+import {assinaturaOperacao} from '../common/idempotencia';
+import {CriarProdutosMassaDto,EditarProdutosMassaDto} from './produtos-massa.dto';
 import {registrarPrecos} from './historico-precos';
 import { Prisma } from '@prisma/client';
 import { inicializarUnidades, normalizarSigla, unidadeAtiva } from './unidades-medida';
-import { BadRequestException, Injectable, NotFoundException } from '@nestjs/common';
+import { BadRequestException, ConflictException, Injectable, NotFoundException } from '@nestjs/common';
 import { CreateProdutoDto } from './dto/create-produto.dto';
 import { UpdateProdutoDto } from './dto/update-produto.dto';
 import { PrismaService } from '../core/prisma/prisma.service';
@@ -18,6 +20,70 @@ export class ProdutosService {
       await registrarPrecos(tx,produto.id,'CADASTRO',null,produto,funcionarioId);
       return produto;
     });
+  }
+
+  // Confirmação vinculada à prévia e aos valores atuais. Uma mudança concorrente invalida a prévia inteira.
+  async editarMassa(empresaId:number,dto:EditarProdutosMassaDto,funcionarioId?:string,usuarioId?:string){
+    const {confirmacao,...dados}=dto;
+    const ids=[...dto.ids].sort((a,b)=>a-b);
+    return this.prisma.$transaction(async tx=>{
+      if(confirmacao)for(const id of ids)await tx.$queryRaw`SELECT "id" FROM "Produto" WHERE "empresaId"=${empresaId} AND "id"=${id} FOR UPDATE`;
+      const produtos=await tx.produto.findMany({where:{empresaId,id:{in:ids},ativo:true},orderBy:{id:'asc'}});
+      if(produtos.length!==ids.length)throw new BadRequestException('Seleção contém produto inativo ou indisponível.');
+      const inteiro=dto.campo==='estoqueMinimo'||dto.campo==='qtdAtacadoMinima';
+      if(inteiro&&dto.modo!=='DEFINIR')throw new BadRequestException('Quantidades mínimas exigem valor inteiro definido.');
+      const itens=produtos.map(p=>{
+        const anterior=p[dto.campo];
+        if(anterior===null&&dto.modo!=='DEFINIR')throw new BadRequestException('Defina primeiro o valor dos produtos sem preço de atacado.');
+        const base=new Prisma.Decimal(anterior??0),v=new Prisma.Decimal(dto.valor);
+        const calculado=dto.modo==='DEFINIR'?v:dto.modo==='VALOR'?base.plus(v):base.times(v.div(100).plus(1));
+        const novo=inteiro?calculado:calculado.toDecimalPlaces(2,Prisma.Decimal.ROUND_HALF_UP);
+        if(calculado.lt(0)||novo.gt(inteiro?2147483647:999999999)||(inteiro&&!novo.isInteger()))throw new BadRequestException('Valor inválido para '+p.nome+'.');
+        return {id:p.id,nome:p.nome,anterior:anterior===null?null:String(anterior),novo:novo.toFixed(inteiro?0:2),versao:p.atualizadoEm.toISOString()};
+      });
+      const assinatura=assinaturaOperacao({empresaId,dados:{...dados,ids},itens});
+      if(!confirmacao)return {confirmacao:assinatura,itens,alterados:0};
+      if(confirmacao!==assinatura)throw new ConflictException('Produtos alterados desde a prévia. Gere uma nova prévia.');
+      let alterados=0;
+      for(let i=0;i<produtos.length;i++){
+        const p=produtos[i],linha=itens[i];
+        if(linha.anterior!==null&&new Prisma.Decimal(linha.anterior).eq(linha.novo))continue;
+        const valor=inteiro?Number(linha.novo):new Prisma.Decimal(linha.novo);
+        const novo=await tx.produto.update({where:{id:p.id},data:{[dto.campo]:valor}});
+        await registrarPrecos(tx,p.id,'EDICAO',p,novo,funcionarioId);
+        await tx.logAuditoria.create({data:{empresaId,usuarioId,acao:'EDITAR_PRODUTO_MASSA',entidade:'Produto',entidadeId:String(p.id),detalhes:JSON.stringify({campo:dto.campo,anterior:linha.anterior,novo:linha.novo})}});
+        alterados++;
+      }
+      return {confirmacao:assinatura,itens,alterados};
+    },{timeout:30000});
+  }
+
+  async criarMassa(empresaId:number,dto:CriarProdutosMassaDto,funcionarioId?:string,usuarioId?:string){
+    const {confirmacao,linhas}=dto;
+    const codigos=linhas.map(l=>l.codigoBarras);
+    if(new Set(codigos).size!==codigos.length)throw new BadRequestException('Há códigos de barras repetidos no lote.');
+    try{
+      return await this.prisma.$transaction(async tx=>{
+        const usados=await tx.registroCodigoBarras.findMany({where:{empresaId,codigoBarras:{in:codigos}},select:{codigoBarras:true}});
+        if(usados.length)throw new ConflictException('Códigos já cadastrados: '+usados.map(x=>x.codigoBarras).join(', '));
+        const assinatura=assinaturaOperacao({empresaId,linhas});
+        if(!confirmacao)return {confirmacao:assinatura,itens:linhas,criados:0};
+        if(confirmacao!==assinatura)throw new ConflictException('Dados diferentes da prévia.');
+        await inicializarUnidades(tx,empresaId);
+        const unidade=await unidadeAtiva(tx,empresaId,{sigla:'UN'});
+        const itens=[];
+        for(const linha of linhas){
+          const p=await tx.produto.create({data:{...linha,empresaId,unidadeMedida:unidade.sigla,unidadeMedidaId:unidade.id,estoqueAtual:0}});
+          await registrarPrecos(tx,p.id,'CADASTRO',null,p,funcionarioId);
+          await tx.logAuditoria.create({data:{empresaId,usuarioId,acao:'CADASTRAR_PRODUTO_MASSA',entidade:'Produto',entidadeId:String(p.id)}});
+          itens.push(p);
+        }
+        return {confirmacao:assinatura,itens,criados:itens.length};
+      },{timeout:30000});
+    }catch(e){
+      if(e instanceof Prisma.PrismaClientKnownRequestError&&e.code==='P2002')throw new ConflictException('Código duplicado durante o cadastro. Nenhum produto do lote foi salvo.');
+      throw e;
+    }
   }
 
   async findAll(empresaId: number) {

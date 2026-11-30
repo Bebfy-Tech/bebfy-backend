@@ -22,6 +22,7 @@ import {
   ApiParam,
   ApiQuery,
 } from '@nestjs/swagger';
+import { CriarProdutosMassaDto,EditarProdutosMassaDto } from './produtos-massa.dto';
 import { ProdutosService } from './produtos.service';
 import { CreateProdutoDto } from './dto/create-produto.dto';
 import { UpdateProdutoDto } from './dto/update-produto.dto';
@@ -91,6 +92,18 @@ export class ProdutosController {
     @Query('q') termo: string,
   ) {
     return this.produtosService.buscarInteligente(termo, empresaId);
+  }
+
+  @ExigirPermissao('PRODUTOS_GERENCIAR')
+  @Post('massa/editar')
+  editarMassa(@CurrentTenant() empresaId:number,@Body() dto:EditarProdutosMassaDto,@Req() req:any){
+    return this.produtosService.editarMassa(empresaId,dto,req.user.funcionarioId,req.user.id);
+  }
+
+  @ExigirPermissao('PRODUTOS_GERENCIAR')
+  @Post('massa/cadastrar')
+  criarMassa(@CurrentTenant() empresaId:number,@Body() dto:CriarProdutosMassaDto,@Req() req:any){
+    return this.produtosService.criarMassa(empresaId,dto,req.user.funcionarioId,req.user.id);
   }
 
   // Management listing includes inactive items without changing the active-only PDV contract.

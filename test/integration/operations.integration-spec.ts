@@ -80,6 +80,25 @@ describe('API operacional: contratos integrados e segurança por empresa', () =>
     const code = await request(server).get('/produtos/codigo-barras/' + created.body.codigoBarras).set(headers());
     expect(code.status).toBe(200);
     expect(code.body.id).toBe(produtoId);
+    const loteMassa={linhas:[{nome:'Massa QA A',codigoBarras:'QA-'+randomUUID(),precoVendaVarejo:10,precoCusto:5},{nome:'Massa QA B',codigoBarras:'QA-'+randomUUID(),precoVendaVarejo:20,precoCusto:8}]};
+    const criarMassa=()=>request(server).post('/produtos/massa/cadastrar').set(headers());
+    const previaMassa=await criarMassa().send(loteMassa);
+    expect(previaMassa.status).toBe(201);
+    expect(previaMassa.body.criados).toBe(0);
+    const criados=await criarMassa().send({...loteMassa,confirmacao:previaMassa.body.confirmacao});
+    expect(criados.status).toBe(201);
+    expect(criados.body.criados).toBe(2);
+    expect((await criarMassa().send({...loteMassa,confirmacao:previaMassa.body.confirmacao})).status).toBe(409);
+    const edicao={ids:criados.body.itens.map((p:any)=>p.id),campo:'precoVendaVarejo',modo:'PERCENTUAL',valor:10};
+    const editarMassa=()=>request(server).post('/produtos/massa/editar').set(headers());
+    const previaEd=await editarMassa().send(edicao);
+    expect(previaEd.status).toBe(201);
+    expect(previaEd.body.itens.map((p:any)=>p.novo)).toEqual(['11.00','22.00']);
+    const alterados=await editarMassa().send({...edicao,confirmacao:previaEd.body.confirmacao});
+    expect(alterados.status).toBe(201);
+    expect(alterados.body.alterados).toBe(2);
+    expect((await editarMassa().send({...edicao,confirmacao:previaEd.body.confirmacao})).status).toBe(409);
+    expect(await db.logAuditoria.count({where:{empresaId,acao:'EDITAR_PRODUTO_MASSA',entidadeId:{in:edicao.ids.map(String)}}})).toBe(2);
     const barrasEmbalagem='QA-'+randomUUID();
     const emb=await request(server).post('/produtos/'+produtoId+'/embalagens').set(headers())
       .send({nome:'Caixa QA',codigoBarras:barrasEmbalagem,fatorConversao:12,precoVenda:100,ativo:true});
