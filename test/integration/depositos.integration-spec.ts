@@ -43,6 +43,33 @@ describe('Depósitos: contabilidade real, lotes e permissões',()=>{
   const recebidos=await db.loteProduto.findMany({where:{empresaId:a.e,depositoId:d.id,produtoId:p.id}});expect(recebidos.reduce((n,l)=>n+l.quantidade,0)).toBe(40);expect(recebidos.every(l=>l.numeroLote==='QA-LOTE'&&l.dataVencimento?.toISOString()==='2030-01-01T00:00:00.000Z')).toBe(true);
   const cancel=await criar(20),cap=await acao(cancel,'APROVAR');await acao(cap,'CANCELAR',undefined,'QA cancelamento');expect((await saldo(a.principal))?.reservada).toBe(0);
   const resumo=await svc.resumo(a.e,a.a);expect(resumo.fisico).toBe(100);expect(resumo.emTransito).toBe(0);expect(Number(resumo.valorEstoque)).toBe(200);
+  // Warehouse-local reads must never fall back to the company-wide balance.
+  const ajuste=await svc.posicaoAjuste(a.e,a.a,d.id,p.id);
+  expect(ajuste.quantidade).toBe(60);expect(ajuste.disponivel).toBe(60);
+  expect(ajuste.lotes.reduce((n:number,l:{quantidade:number})=>n+l.quantidade,0)).toBe(40);
+  expect((await svc.posicaoAjuste(a.e,a.a,a.principal,p.id)).quantidade).toBe(40);
+  await expect(svc.posicaoAjuste(a.e,operador,a.principal,p.id)).rejects.toThrow();
+  await expect(svc.posicaoAjuste(b.e,b.a,d.id,p.id)).rejects.toThrow();
+  await expect(svc.posicaoAjuste(a.e,a.a,d.id,-1)).rejects.toThrow();
+  await svc.acesso(a.e,a.a,a.principal,f.id,{permissoes:['CONSULTAR','AJUSTAR']});
+  expect((await svc.posicaoAjuste(a.e,operador,a.principal,p.id)).quantidade).toBe(40);
+  await expect(svc.posicaoAjuste(a.e,operador,d.id,p.id)).rejects.toThrow();
+  const caixa=await db.caixa.create({data:{empresaId:a.e,operadorId:a.a.funcionarioId,depositoId:d.id,saldoInicial:0}});
+  const venda=await svc.posicaoVenda(a.e,a.a,caixa.id);
+  expect(venda.depositoId).toBe(d.id);expect(venda.saldos).toContainEqual({produtoId:p.id,disponivel:60});
+  await expect(svc.posicaoVenda(a.e,operador,caixa.id)).rejects.toThrow();
+  await expect(svc.posicaoVenda(b.e,b.a,caixa.id)).rejects.toThrow();
+  // Expired units and reserved units reduce availability without altering physical stock.
+  await db.loteProduto.create({data:{empresaId:a.e,produtoId:p.id,depositoId:d.id,quantidade:10,numeroLote:'QA-VENCIDO',dataVencimento:new Date('2020-01-01')}});
+  expect((await svc.posicaoVenda(a.e,a.a,caixa.id)).saldos).toContainEqual({produtoId:p.id,disponivel:50});
+  const retorno=await svc.criarTransferencia(a.e,a.a,{origemId:d.id,destinoId:a.principal,itens:[{produtoId:p.id,quantidade:40}]});
+  const rAp=await acao(retorno,'APROVAR');
+  expect((await svc.posicaoVenda(a.e,a.a,caixa.id)).saldos).toContainEqual({produtoId:p.id,disponivel:20});
+  expect(await svc.posicaoAjuste(a.e,a.a,d.id,p.id)).toMatchObject({quantidade:60,reservada:40,disponivel:20});
+  await acao(rAp,'CANCELAR',undefined,'QA liberação');
+  await db.caixa.update({where:{id:caixa.id},data:{status:'FECHADO',fechadoEm:new Date()}});
+  await expect(svc.posicaoVenda(a.e,a.a,caixa.id)).rejects.toThrow();
+
   await expect(svc.salvar(a.e,a.a,{codigo:'AUX',nome:'Auxiliar',ativo:false,permiteVenda:true,permiteCompra:true},d.id)).rejects.toThrow();
  },60000);
 });
