@@ -1,3 +1,5 @@
+import { DepositosController } from './depositos/depositos.controller';
+import { DepositosService } from './depositos/depositos.service';
 import { CatalogoClienteController } from '../catalogo/catalogo.controller';
 import { CatalogoService } from '../catalogo/catalogo.service';
 import { EmbalagensController } from './embalagens.controller';
@@ -15,8 +17,8 @@ import { PrismaModule } from '../core/prisma/prisma.module';
 
 @Module({
   imports: [PrismaModule],
-  controllers: [CatalogoClienteController, EmbalagensController, ProdutosController, UnidadesController, ComprasController, InventariosController],
-  providers: [CatalogoService, EmbalagensService, ProdutosService, UnidadesService, ComprasService, InventariosService],
+  controllers: [DepositosController, CatalogoClienteController, EmbalagensController, ProdutosController, UnidadesController, ComprasController, InventariosController],
+  providers: [DepositosService, CatalogoService, EmbalagensService, ProdutosService, UnidadesService, ComprasService, InventariosService],
   exports: [ProdutosService],
 })
 export class ProdutosModule {}

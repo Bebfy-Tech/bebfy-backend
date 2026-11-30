@@ -1566,6 +1566,7 @@ model SaldoDeposito {
  depositoId String
  produtoId Int
  quantidade Int @default(0)
+ reservada Int @default(0)
  deposito Deposito @relation(fields:[empresaId,depositoId],references:[empresaId,id],onDelete:Cascade)
  produto Produto @relation(fields:[empresaId,produtoId],references:[empresaId,id],onDelete:Cascade)
  @@id([empresaId,depositoId,produtoId])
