@@ -348,6 +348,53 @@ describe('API operacional: contratos integrados e segurança por empresa', () =>
     expect(ficha.body.compras.some((c:any)=>c.id===pedido.body.id)).toBe(true);
   });
 
+  it('compras avançadas: cotação comparável, revisão, aprovação idempotente, reposição, recebimento e avaliação', async () => {
+    const server=app.getHttpServer(),base='/compras-avancadas';
+    const post=(url:string,dto:unknown)=>request(server).post(url).set(headers()).send(dto);
+    const p=await db.produto.create({data:{empresaId,nome:'QA Reposição Cotação 30',estoqueAtual:5,estoqueMinimo:20,precoCusto:4,precoVendaVarejo:12}});
+    const f1=await db.fornecedor.create({data:{empresaId,cnpj:'QA-COT-30-A',razaoSocial:'Fornecedor QA A'}});
+    const f2=await db.fornecedor.create({data:{empresaId,cnpj:'QA-COT-30-B',razaoSocial:'Fornecedor QA B'}});
+    const reposicao=async()=>{const r=await request(server).get(base+'/reposicao').set(headers()).query({q:p.nome});expect(r.status).toBe(200);return r.body.itens.find((i:any)=>i.id===p.id)};
+    expect(await reposicao()).toMatchObject({fisico:5,disponivel:5,emCompra:0,minimo:20,sugerido:15});
+    const dto={titulo:'Cotação QA 30',itens:[{produtoId:p.id,unidades:15}]};
+    expect((await post(base+'/cotacoes',{...dto,itens:[...dto.itens,...dto.itens]})).status).toBe(400);
+    const c=await post(base+'/cotacoes',dto);expect(c.status,JSON.stringify(c.body)).toBe(201);
+    const root=base+'/cotacoes/'+c.body.id;
+    const proposta={revisao:0,fornecedorId:f1.id,itens:[{produtoId:p.id,custoUnitario:6}],frete:10,desconto:5,entregaEm:'2030-01-01',validadeAte:'2030-01-01'};
+    expect((await post(root+'/propostas',{...proposta,validadeAte:'2020-01-01'})).status).toBe(400);
+    expect((await post(root+'/propostas',{...proposta,itens:[{produtoId:p.id+99999999,custoUnitario:6}]})).status).toBe(400);
+    const a=await post(root+'/propostas',proposta);expect(a.status,JSON.stringify(a.body)).toBe(201);expect(Number(a.body.propostas[0].total)).toBe(95);
+    expect((await post(root+'/propostas',{...proposta,fornecedorId:f2.id})).status).toBe(409);
+    const b=await post(root+'/propostas',{...proposta,revisao:a.body.revisao,fornecedorId:f2.id,itens:[{produtoId:p.id,custoUnitario:5}],frete:8,desconto:3});
+    expect(b.status,JSON.stringify(b.body)).toBe(201);expect(b.body.propostas.map((x:any)=>Number(x.total))).toEqual([80,95]);
+    expect((await db.produto.findUniqueOrThrow({where:{id:p.id}})).estoqueAtual).toBe(5);
+    const pedidoDto={revisao:b.body.revisao,propostaId:b.body.propostas[0].id,motivo:'Menor custo total'};
+    const aprovado=await post(root+'/aprovar',pedidoDto);expect(aprovado.status,JSON.stringify(aprovado.body)).toBe(201);expect(aprovado.body.status).toBe('CONVERTIDA');
+    const id=aprovado.body.compraId;
+    const repetido=await post(root+'/aprovar',pedidoDto);expect(repetido.status).toBe(201);expect(repetido.body.compraId).toBe(id);
+    expect((await post(root+'/aprovar',{...pedidoDto,propostaId:b.body.propostas[1].id})).status).toBe(409);
+    const compra=await request(server).get('/compras/'+id).set(headers());
+    expect(compra.body).toMatchObject({status:'RASCUNHO',fornecedorId:f2.id});
+    expect(Number(compra.body.total)).toBe(80);expect(compra.body.itens[0].unidades).toBe(15);
+    expect(await db.contaPagar.count({where:{empresaId,recebimentoCompra:{compraId:id}}})).toBe(0);
+    expect(await reposicao()).toMatchObject({emCompra:0,sugerido:15});
+    expect((await post('/compras/'+id+'/confirmar',{})).status).toBe(201);
+    expect(await reposicao()).toMatchObject({disponivel:5,emCompra:15,projetado:20,sugerido:0});
+    const entrada=await post('/compras/'+id+'/receber',{itens:[{itemCompraId:compra.body.itens[0].id,unidades:15}],observacao:'Conferido QA',gerarContaPagar:true,vencimento:'2030-01-01',parcelas:1,chaveOperacao:randomUUID()});
+    expect(entrada.status,JSON.stringify(entrada.body)).toBe(201);expect(entrada.body.status).toBe('RECEBIDA');
+    expect(await reposicao()).toMatchObject({disponivel:20,emCompra:0,sugerido:0});
+    expect(await db.contaPagar.count({where:{empresaId,recebimentoCompra:{compraId:id}}})).toBe(1);
+    const indicadores=await request(server).get(base+'/fornecedores').set(headers());
+    expect(indicadores.status).toBe(200);expect(indicadores.body.itens.find((x:any)=>x.fornecedorId===f2.id)).toMatchObject({pedidos:1,completos:1,pontualidade:100,atendimento:100});
+    const outra=await post(base+'/cotacoes',dto);const cancelada=await post(base+'/cotacoes/'+outra.body.id+'/cancelar',{revisao:0,motivo:'Sem necessidade de compra'});expect(cancelada.status).toBe(201);expect(cancelada.body.status).toBe('CANCELADA');
+    expect(await db.logAuditoria.count({where:{empresaId,entidade:'CotacaoCompra',entidadeId:c.body.id,acao:'COTACAO_APROVADA'}})).toBe(1);
+    const estrangeira=await db.empresa.create({data:{slug:'qa-cot-'+randomUUID(),nomeFantasia:'Outro tenant QA'}});
+    const outraCotacao=await db.cotacaoCompra.create({data:{empresaId:estrangeira.id,titulo:'Outra empresa',criadoPor:'QA',itens:[]}});
+    expect((await request(server).get(base+'/cotacoes/'+outraCotacao.id).set(headers())).status).toBe(404);
+    expect((await post(base+'/cotacoes/'+outraCotacao.id+'/cancelar',{revisao:0,motivo:'Tentativa indevida'})).status).toBe(404);
+    expect((await db.cotacaoCompra.findUniqueOrThrow({where:{id:outraCotacao.id}})).status).toBe('ABERTA');
+  });
+
   it('compras: estorno integral preserva auditoria, restaura estoque e custo e cancela contas sem pagamento', async () => {
     const server=app.getHttpServer();
     const fornecedor=await db.fornecedor.findFirstOrThrow({where:{empresaId,ativo:true}});
