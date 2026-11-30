@@ -28,6 +28,7 @@ export class ItemRecebimentoDto {
   @IsOptional() @Matches(/^\d{4}-\d{2}-\d{2}$/) validade?: string;
 }
 export class ReceberCompraDto {
+  @IsOptional() @IsString() @MaxLength(80) depositoId?:string;
   @IsArray() @ArrayMinSize(1) @ArrayMaxSize(100)
   @ValidateNested({ each: true }) @Type(() => ItemRecebimentoDto) itens: ItemRecebimentoDto[];
   @IsOptional() @Matches(/^\d{44}$/) chaveNfe?: string;

@@ -1,3 +1,4 @@
+import {definirDepositoOperacao,saldoOperacao} from '../depositos/operacao-deposito';
 import { BadRequestException, ConflictException, Injectable, NotFoundException } from '@nestjs/common';
 import { Prisma } from '@prisma/client';
 import { PrismaService } from '../../core/prisma/prisma.service';
@@ -48,18 +49,20 @@ export class InventariosService {
 
   ficha(empresaId: number, id: string) { return this.buscar(this.prisma, empresaId, id); }
 
-  criar(empresaId: number, funcionarioId: string) {
+  criar(empresaId: number, funcionarioId: string, depositoId?:string) {
     return this.transacao(async tx => {
-      if (await tx.inventarioEstoque.findFirst({ where: { empresaId, status: 'ABERTO' }, select: { id: true } }))
+      if (await tx.inventarioEstoque.findFirst({ where: { empresaId, status: 'ABERTO',...(depositoId?{OR:[{depositoId},{depositoId:null}]}:{}) }, select: { id: true } }))
         throw new ConflictException('Já existe um inventário aberto nesta empresa.');
       const habilitado = await this.lotesAtivos(tx, empresaId);
+      if(depositoId){const empresa=await tx.empresa.findUniqueOrThrow({where:{id:empresaId},select:{plano:{select:{modulosPadrao:true}},modulosAtivos:{select:{modulo:true,ativo:true}}}});if(!resolverModulos(empresa).MULTI_DEPOSITOS)throw new BadRequestException('Módulo de depósitos indisponível.');if(!await tx.deposito.findFirst({where:{empresaId,id:depositoId,ativo:true}}))throw new NotFoundException('Depósito indisponível.');}
       const produtos = await tx.produto.findMany({ where: { empresaId, ativo: true }, take: LIMITE + 1,
-        select: { id: true, nome: true, codigoBarras: true, estoqueAtual: true, atualizadoEm: true, lotes: { where: { empresaId }, select: loteSelect, orderBy: { id: 'asc' } } } });
+        select: { id: true, nome: true, codigoBarras: true, estoqueAtual: true, atualizadoEm: true, lotes: { where: { empresaId,...(depositoId?{depositoId}:{}) }, select: loteSelect, orderBy: { id: 'asc' } } } });
       if (!produtos.length || produtos.length > LIMITE)
         throw new BadRequestException('A contagem completa exige de 1 a 5000 produtos ativos.');
+      const saldos=depositoId?await tx.saldoDeposito.findMany({where:{empresaId,depositoId},select:{produtoId:true,quantidade:true}}):[];
       return tx.inventarioEstoque.create({
-        data: { empresaId, abertoPorId: funcionarioId, itens: { createMany: { data: produtos.map(p => ({
-          produtoId: p.id, nome: p.nome, codigoBarras: p.codigoBarras, saldoInicial: p.estoqueAtual, produtoAtualizadoEm: p.atualizadoEm,
+        data: { empresaId,...(depositoId?{depositoId}:{}), abertoPorId: funcionarioId, itens: { createMany: { data: produtos.map(p => ({
+          produtoId: p.id, nome: p.nome, codigoBarras: p.codigoBarras, saldoInicial: depositoId?(saldos.find(s=>s.produtoId===p.id)?.quantidade??0):p.estoqueAtual, produtoAtualizadoEm: p.atualizadoEm,
           ...(habilitado || !p.lotes.length ? { lotesConferencia: jsonLotes(p.lotes.map(l => ({
             loteId: l.id, numeroLote: l.numeroLote, validade: l.dataVencimento?.toISOString() ?? null,
             saldoInicial: l.quantidade, contagem: null, contadoPorId: null, contadoEm: null,
@@ -121,7 +124,9 @@ export class InventariosService {
       await this.reservar(tx, empresaId, id, revisao);
       if (!cancelar) {
         if (inv.itens.some(i => i.contagem === null)) throw new BadRequestException('Conclua todas as contagens antes do fechamento.');
-        const atuais = await tx.produto.findMany({ where: { empresaId, ativo: true }, select: { id: true, nome: true, estoqueAtual: true, atualizadoEm: true, _count: { select: { lotes: true } }, lotes: { where: { empresaId }, select: loteSelect, orderBy: { id: 'asc' } } } });
+        const depositoId=inv.depositoId;
+        if(depositoId){if(!await tx.deposito.findFirst({where:{empresaId,id:depositoId,ativo:true}}))throw new ConflictException('Depósito inativo.');await definirDepositoOperacao(tx,depositoId);}
+        const atuais = await tx.produto.findMany({ where: { empresaId, ativo: true }, select: { id: true, nome: true, estoqueAtual: true, atualizadoEm: true, _count: { select: { lotes: true } }, lotes: { where: { empresaId,...(depositoId?{depositoId}:{}) }, select: loteSelect, orderBy: { id: 'asc' } } } });
         const mapa = new Map(atuais.map(p => [p.id, p]));
         if (atuais.length !== inv.itens.length) throw new ConflictException('O cadastro de produtos mudou. Cancele e inicie nova contagem.');
         const exigeLotes = inv.itens.some(i => (lerLotes(i.lotesConferencia)?.length ?? 0) > 0);
@@ -130,7 +135,9 @@ export class InventariosService {
         // Não sobrescrever vendas, compras ou alterações ocorridas durante a contagem.
         for (const i of inv.itens) {
           const p = mapa.get(i.produtoId);
-          if (!p || p.estoqueAtual !== i.saldoInicial || p.atualizadoEm.getTime() !== i.produtoAtualizadoEm.getTime())
+          const saldo=depositoId?await saldoOperacao(tx,empresaId,depositoId,i.produtoId):null;
+          if(saldo&&i.contagem!<saldo.reservada)throw new ConflictException('Contagem inferior à reserva de '+i.nome);
+          if (!p || (saldo?saldo.quantidade:p.estoqueAtual) !== i.saldoInicial || p.atualizadoEm.getTime() !== i.produtoAtualizadoEm.getTime())
             throw new ConflictException('Produto alterado durante o inventário: ' + i.nome + '. Cancele e refaça a contagem.');
           const lotes = lerLotes(i.lotesConferencia);
           if (lotes === null) {
@@ -153,8 +160,8 @@ export class InventariosService {
           // Mesmo quando o saldo geral não muda, atualize a versão do produto para
           // impedir estornos de compras baseados em um lote já reconciliado.
           if (!delta && !alterados.length) continue;
-          const r = await tx.produto.updateMany({ where: { id: i.produtoId, empresaId, ativo: true, estoqueAtual: i.saldoInicial, atualizadoEm: i.produtoAtualizadoEm },
-            data: { estoqueAtual: i.contagem! } });
+          const r = await tx.produto.updateMany({ where: { id: i.produtoId, empresaId, ativo: true, estoqueAtual: depositoId?mapa.get(i.produtoId)!.estoqueAtual:i.saldoInicial, atualizadoEm: i.produtoAtualizadoEm },
+            data: { estoqueAtual: depositoId?{increment:delta}:i.contagem! } });
           if (r.count !== 1) throw new ConflictException('Saldo alterado durante o fechamento.');
           for (const l of alterados) {
             const alteracao = await tx.loteProduto.updateMany({

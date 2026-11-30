@@ -960,6 +960,8 @@ enum TipoMovimentacaoEstoque {
 
 model MovimentacaoEstoque {
   lotesMovimentados Json?
+  depositoId String?
+  deposito Deposito? @relation(fields:[empresaId,depositoId],references:[empresaId,id],onDelete:Restrict)
   id         String                  @id @default(uuid())
   empresaId  Int
   empresa    Empresa                 @relation(fields: [empresaId], references: [id], onDelete: Cascade)
@@ -1315,6 +1317,8 @@ model RecebimentoCompra {
   operadorId String
   chaveOperacao String @unique
   criadoEm DateTime @default(now())
+  depositoId String?
+  deposito Deposito? @relation(fields:[empresaId,depositoId],references:[empresaId,id],onDelete:Restrict)
   itens ItemRecebimentoCompra[]
   contasPagar ContaPagar[]
   chaveNfe String?
@@ -1363,6 +1367,8 @@ model InventarioEstoque {
   criadoEm DateTime @default(now())
   encerradoEm DateTime?
   atualizadoEm DateTime @updatedAt
+  depositoId String?
+  deposito Deposito? @relation(fields:[empresaId,depositoId],references:[empresaId,id],onDelete:Restrict)
   itens ItemInventarioEstoque[]
   @@index([empresaId, criadoEm])
 }
@@ -1561,6 +1567,9 @@ model Deposito {
  saldos SaldoDeposito[]
  lotes LoteProduto[]
  caixas Caixa[]
+ recebimentos RecebimentoCompra[]
+ inventarios InventarioEstoque[]
+ movimentos MovimentacaoEstoque[]
  acessos AcessoDeposito[]
  saidas TransferenciaDeposito[] @relation("TransferenciaOrigem")
  entradas TransferenciaDeposito[] @relation("TransferenciaDestino")
