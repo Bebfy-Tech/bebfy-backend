@@ -53,8 +53,9 @@ export class ComprovanteService {
         cliente: venda.cliente?.nome ?? null,
       },
       itens: venda.itens.map(item => ({
-        descricao: item.produto.nome,
-        unidade: item.produto.unidadeMedida,
+        descricao: item.produtoNomeSnapshot ?? item.produto.nome,
+        unidade: item.embalagemNomeSnapshot ?? item.produto.unidadeMedida,
+        fatorConversao: item.fatorConversaoSnapshot ?? null,
         quantidade: item.quantidade,
         precoUnitario: Number(item.precoUnitario),
         total: Number(item.precoTotal),

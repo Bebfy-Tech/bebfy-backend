@@ -37,6 +37,9 @@ export class CreateItemVendaDto {
   @IsOptional()
   @IsBoolean({ message: 'isFardo deve ser verdadeiro ou falso.' })
   isFardo?: boolean;
+
+  @IsOptional() @IsUUID('4') embalagemId?: string;
+  @IsOptional() @IsInt() @Min(1) @Max(2147483647) fatorConversaoEsperado?: number;
 }
 
 export class CreatePagamentoVendaDto {

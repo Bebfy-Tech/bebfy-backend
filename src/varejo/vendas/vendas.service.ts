@@ -1,3 +1,4 @@
+import { resolverEmbalagemVenda } from './embalagem-venda';
 import {travarProduto,baixarLotes} from '../../produtos/lotes/rastreabilidade';
 import {iniciarOperacao} from '../../common/idempotencia';
 import { formasOperacionais, resolverPagamento } from '../../financeiro/pagamentos-operacionais';
@@ -96,32 +97,17 @@ export class VendasService {
     let subtotal = 0;
 
 
-    for (const item of createVendaDto.itens) {
-      const produto = await tx.produto.findFirst({
-        where: { id: item.produtoId, empresaId, ativo: true },
-      });
-
-      if (!produto) {
-        throw new NotFoundException(`Produto ID ${item.produtoId} não encontrado nesta empresa.`);
-      }
-
-      const unidadesParaAbater = item.isFardo
-        ? item.quantidade * (produto.fardoQuantidade || 1)
-        : item.quantidade;
-
-      if (produto.estoqueAtual < unidadesParaAbater) {
-        throw new BadRequestException(
-          `Estoque insuficiente para "${produto.nome}". Disponível: ${produto.estoqueAtual}, Solicitado: ${unidadesParaAbater}`,
-        );
-      }
-
-
-
-      if(!Number.isInteger(item.quantidade)||item.quantidade<1)throw new BadRequestException('Quantidade inválida.');
-      if(item.isFardo&&Number(produto.fardoQuantidade||1)<2)throw new BadRequestException('Produto sem fardo cadastrado.');
-      const preco=Number(item.isFardo&&produto.precoVendaAtacado!=null?produto.precoVendaAtacado:produto.precoVendaVarejo);
-      if(Math.abs(preco-Number(item.precoUnitario))>0.0001)throw new BadRequestException('Preço do produto alterado. Atualize o PDV antes de finalizar.');
-      subtotal += item.quantidade * preco;
+    const consumo = new Map<number, number>();
+    const fatores = new Map<number, number>();
+    for (const [indice, item] of createVendaDto.itens.entries()) {
+      const produto = await tx.produto.findFirst({where:{id:item.produtoId,empresaId,ativo:true}});
+      if(!produto)throw new NotFoundException(`Produto ID ${item.produtoId} não encontrado nesta empresa.`);
+      const resolvido = await resolverEmbalagemVenda(tx, empresaId, produto, item);
+      const total = (consumo.get(produto.id) ?? 0) + resolvido.unidades;
+      if(total > produto.estoqueAtual)throw new BadRequestException(`Estoque insuficiente para "${produto.nome}". Disponível: ${produto.estoqueAtual}, Solicitado: ${total}`);
+      consumo.set(produto.id,total);
+      fatores.set(indice,resolvido.fator);
+      subtotal += item.quantidade * resolvido.preco;
     }
 
     const desconto = Number(createVendaDto.desconto || 0);
@@ -215,14 +201,14 @@ export class VendasService {
       if(createVendaDto.tipoEntrega===TipoEntrega.DELIVERY)await tx.eventoEntrega.create({data:{vendaId:venda.id,status:'PENDENTE',operadorId:createVendaDto.funcionarioId}});
       // Deterministic product lock order across registers; all lot changes share the product lock.
       for(const produtoId of [...new Set(createVendaDto.itens.map(i=>i.produtoId))].sort((a,b)=>a-b))await travarProduto(tx,empresaId,produtoId);
-      for (const item of createVendaDto.itens) {
+      for (const [indice,item] of createVendaDto.itens.entries()) {
         const produto = await tx.produto.findFirst({where:{id:item.produtoId,empresaId,ativo:true}});
         if(!produto)throw new BadRequestException('Produto indisponível.');
-        const precoAtual=Number(item.isFardo&&produto.precoVendaAtacado!=null?produto.precoVendaAtacado:produto.precoVendaVarejo);
-        if(Math.abs(precoAtual-Number(item.precoUnitario))>0.0001)throw new BadRequestException('Preço alterado durante a venda. Atualize o PDV.');
-        const unidadesParaAbater = item.isFardo
-          ? item.quantidade * (produto.fardoQuantidade || 1)
-          : item.quantidade;
+        // A linha da embalagem é bloqueada até o commit; preço e conversão são relidos.
+        const resolvido = await resolverEmbalagemVenda(tx,empresaId,produto,item,true);
+        if(resolvido.fator !== fatores.get(indice))throw new ConflictException('Conversão alterada durante a venda. Atualize o PDV.');
+        const unidadesParaAbater = resolvido.unidades;
+        if(produto.estoqueAtual<unidadesParaAbater)throw new BadRequestException('Estoque insuficiente durante a finalização da venda.');
 
         const itemGravado = await tx.itemVenda.create({
           data: {
@@ -230,8 +216,12 @@ export class VendasService {
             produtoId: item.produtoId,
             quantidade: item.quantidade,
             unidadesEstoque: unidadesParaAbater,
-            precoUnitario: item.precoUnitario,
-            precoTotal: item.quantidade * Number(item.precoUnitario),
+            precoUnitario: resolvido.preco,
+            precoTotal: item.quantidade * resolvido.preco,
+            embalagemIdSnapshot: resolvido.id,
+            embalagemNomeSnapshot: resolvido.nome,
+            fatorConversaoSnapshot: resolvido.fator,
+            produtoNomeSnapshot: produto.nome,
           },
         });
 

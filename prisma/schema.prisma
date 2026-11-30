@@ -871,6 +871,10 @@ model ItemVenda {
   precoUnitario Decimal
   precoTotal    Decimal
   unidadesEstoque Int?      // Quantidade real de unidades abatidas (fardos inclusos)
+  embalagemIdSnapshot String?
+  embalagemNomeSnapshot String?
+  fatorConversaoSnapshot Int?
+  produtoNomeSnapshot String?
   custoHistorico ItemVendaCusto?
   lotesBaixados ItemVendaLote[]
   criadoEm      DateTime @default(now())

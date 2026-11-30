@@ -148,6 +148,38 @@ describe('PDV em PostgreSQL: isolamento, concorrência e caixa', () => {
     expect(snapshot.custoUnitario.toString()).toBe('4.25');
   });
 
+  it('vende unidade, fardo e caixa no mesmo saldo e estorna a conversão histórica', async()=>{
+    const p=await prisma.produto.create({data:{empresaId,nome:'Produto embalagens',estoqueAtual:120,precoVendaVarejo:10,precoVendaAtacado:90,fardoQuantidade:12}});
+    const e=await prisma.produtoEmbalagem.create({data:{empresaId,produtoId:p.id,nome:'Caixa',fatorConversao:24,precoVenda:180}});
+    const dto={...venda(p.id),itens:[{produtoId:p.id,quantidade:2,precoUnitario:10},{produtoId:p.id,quantidade:1,precoUnitario:90,isFardo:true},{produtoId:p.id,quantidade:3,precoUnitario:180,embalagemId:e.id,fatorConversaoEsperado:24}],pagamentos:[{formaPagamento:FormaPagamento.DINHEIRO,valor:650}]};
+    const registro=await vendas.create(empresaId,dto);
+    expect(registro?.itens).toEqual(expect.arrayContaining([expect.objectContaining({embalagemIdSnapshot:e.id,embalagemNomeSnapshot:'Caixa',fatorConversaoSnapshot:24,unidadesEstoque:72})]));
+    expect((await prisma.produto.findUniqueOrThrow({where:{id:p.id}})).estoqueAtual).toBe(34);
+    await prisma.produtoEmbalagem.update({where:{id:e.id},data:{nome:'Caixa nova',fatorConversao:30,precoVenda:200,ativo:false}});
+    const detalhe=await vendas.findOne(empresaId,registro!.id);
+    expect(detalhe.itens).toEqual(expect.arrayContaining([expect.objectContaining({embalagemNomeSnapshot:'Caixa',fatorConversaoSnapshot:24,unidadesEstoque:72})]));
+    await vendas.cancelarVenda(empresaId,registro!.id);
+    expect((await prisma.produto.findUniqueOrThrow({where:{id:p.id}})).estoqueAtual).toBe(120);
+  });
+
+  it('rejeita embalagem de outro produto/tenant, preço adulterado, conversão antiga e consumo misto acima do saldo',async()=>{
+    const p=await prisma.produto.create({data:{empresaId,nome:'Produto limite',estoqueAtual:24,precoVendaVarejo:10}});
+    const e=await prisma.produtoEmbalagem.create({data:{empresaId,produtoId:p.id,nome:'Caixa',fatorConversao:24,precoVenda:100}});
+    const estrangeira=await prisma.produtoEmbalagem.create({data:{empresaId:outroId,produtoId:produtoOutraEmpresa,nome:'Caixa externa',fatorConversao:24,precoVenda:100}});
+    const item={produtoId:p.id,quantidade:1,precoUnitario:100,embalagemId:e.id,fatorConversaoEsperado:24};
+    const dto={...venda(p.id),itens:[item],pagamentos:[{formaPagamento:FormaPagamento.DINHEIRO,valor:100}]};
+    await expect(vendas.create(empresaId,{...dto,itens:[{...item,embalagemId:estrangeira.id}]})).rejects.toThrow('Embalagem indisponível');
+    await expect(vendas.create(empresaId,{...dto,itens:[{...item,fatorConversaoEsperado:12}]})).rejects.toThrow('Conversão');
+    await expect(vendas.create(empresaId,{...dto,itens:[{...item,precoUnitario:1}]})).rejects.toThrow('Preço');
+    await expect(vendas.create(empresaId,{...dto,itens:[item,{produtoId:p.id,quantidade:1,precoUnitario:10}]})).rejects.toThrow('Estoque insuficiente');
+    expect((await prisma.produto.findUniqueOrThrow({where:{id:p.id}})).estoqueAtual).toBe(24);
+    const resultados=await Promise.allSettled([vendas.create(empresaId,dto),vendas.create(empresaId,dto)]);
+    expect(resultados.filter(x=>x.status==='fulfilled')).toHaveLength(1);
+    const sucesso=resultados.find(x=>x.status==='fulfilled');
+    if(sucesso?.status==='fulfilled')await vendas.cancelarVenda(empresaId,sucesso.value!.id);
+    expect((await prisma.produto.findUniqueOrThrow({where:{id:p.id}})).estoqueAtual).toBe(24);
+  });
+
   it('fecha o caixa contabilizando apenas dinheiro recebido', async () => {
     const fechamento = await caixaService.fecharCaixa(empresaId, caixaId, {
       saldoFinalFisico: 10,
