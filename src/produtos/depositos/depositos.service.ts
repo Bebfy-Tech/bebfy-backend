@@ -67,7 +67,9 @@ export class DepositosService{
   if(new Set(d.itens.map(i=>i.produtoId)).size!==d.itens.length)throw new BadRequestException('Produto repetido.');
   await this.lockDep(tx,e,[d.origemId,d.destinoId]);await this.dep(tx,e,d.origemId);await this.dep(tx,e,d.destinoId);await this.permitir(tx,e,d.origemId,a,'SOLICITAR');await this.permitir(tx,e,d.destinoId,a,'CONSULTAR');
   if(await tx.produto.count({where:{empresaId:e,ativo:true,id:{in:d.itens.map(i=>i.produtoId)}}})!==d.itens.length)throw new BadRequestException('Produto indisponível nesta empresa.');
-  const t=await tx.transferenciaDeposito.create({data:{empresaId:e,origemId:d.origemId,destinoId:d.destinoId,observacao:d.observacao,itens:{create:d.itens.map(i=>({empresaId:e,...i}))}},include});
+  const registro=await tx.transferenciaDeposito.create({data:{empresaId:e,origemId:d.origemId,destinoId:d.destinoId,observacao:d.observacao}});
+  await tx.itemTransferenciaDeposito.createMany({data:d.itens.map(i=>({empresaId:e,transferenciaId:registro.id,produtoId:i.produtoId,quantidade:i.quantidade}))});
+  const t=await tx.transferenciaDeposito.findUniqueOrThrow({where:{id:registro.id},include});
   await tx.eventoTransferenciaDeposito.create({data:{empresaId:e,transferenciaId:t.id,funcionarioId:a.funcionarioId,acao:'SOLICITADA',detalhes:json(d.itens)}});return t;
  })}
  private async saldoLivre(tx:Tx,e:number,p:number,id:string,quantidade:number,reservada:number,solicitada:number){
