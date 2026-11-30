@@ -1,7 +1,7 @@
 import {BadRequestException,ConflictException,ForbiddenException,Injectable,NotFoundException} from '@nestjs/common';
 import {Prisma} from '@prisma/client';
 import {PrismaService} from '../../core/prisma/prisma.service';
-import {travarProduto} from '../lotes/rastreabilidade';
+import {travarProduto,planejarBaixa} from '../lotes/rastreabilidade';
 import {AcessoDepositoDto,AcaoTransferenciaDto,CriarTransferenciaDto,DepositoDto} from './depositos.dto';
 type Tx=Prisma.TransactionClient;
 export type AtorDeposito={id:string;funcionarioId:string;cargo:string};
@@ -23,7 +23,7 @@ export class DepositosService{
  async listar(e:number,a:AtorDeposito){const ds=await this.db.deposito.findMany({where:{empresaId:e,...this.visiveis(a)},orderBy:[{principal:'desc'},{nome:'asc'}],include:{_count:{select:{saldos:true}}}});const sums=await this.db.saldoDeposito.groupBy({by:['depositoId'],where:{empresaId:e,depositoId:{in:ds.map(d=>d.id)}},_sum:{quantidade:true,reservada:true}});return ds.map(d=>({...d,quantidade:sums.find(s=>s.depositoId===d.id)?._sum.quantidade??0,reservada:sums.find(s=>s.depositoId===d.id)?._sum.reservada??0}))}
  async salvar(e:number,a:AtorDeposito,d:DepositoDto,id?:string){this.gerenciar(a);return this.tx(async tx=>{
   if(!d.nome.trim())throw new BadRequestException('Informe o nome.');
-  let old=null;if(id){await this.lockDep(tx,e,[id]);old=await this.dep(tx,e,id,false);if(!d.ativo&&(old.principal||await tx.saldoDeposito.count({where:{empresaId:e,depositoId:id,quantidade:{gt:0}}})||await tx.transferenciaDeposito.count({where:{empresaId:e,status:{notIn:['RECEBIDA','CANCELADA']},OR:[{origemId:id},{destinoId:id}]}})))throw new ConflictException('Depósito principal, com estoque ou transferências abertas não pode ser inativado.')}
+  let old=null;if(id){await this.lockDep(tx,e,[id]);old=await this.dep(tx,e,id,false);if(!d.ativo&&(old.principal||await tx.caixa.count({where:{empresaId:e,depositoId:id,status:'ABERTO'}})||await tx.saldoDeposito.count({where:{empresaId:e,depositoId:id,quantidade:{gt:0}}})||await tx.transferenciaDeposito.count({where:{empresaId:e,status:{notIn:['RECEBIDA','CANCELADA']},OR:[{origemId:id},{destinoId:id}]}})))throw new ConflictException('Depósito principal, com estoque ou transferências abertas não pode ser inativado.')}
   const dados={codigo:d.codigo.toUpperCase(),nome:d.nome.trim(),endereco:d.endereco||null,responsavel:d.responsavel||null,ativo:d.ativo,permiteVenda:d.permiteVenda,permiteCompra:d.permiteCompra};
   const novo=id?await tx.deposito.update({where:{id},data:dados}):await tx.deposito.create({data:{empresaId:e,...dados}});
   await tx.logAuditoria.create({data:{empresaId:e,usuarioId:a.id,acao:id?'EDITAR_DEPOSITO':'CADASTRAR_DEPOSITO',entidade:'Deposito',entidadeId:novo.id}});return novo;
@@ -49,17 +49,17 @@ export class DepositosService{
   const t=await tx.transferenciaDeposito.create({data:{empresaId:e,origemId:d.origemId,destinoId:d.destinoId,observacao:d.observacao,itens:{create:d.itens.map(i=>({empresaId:e,...i}))}},include});
   await tx.eventoTransferenciaDeposito.create({data:{empresaId:e,transferenciaId:t.id,funcionarioId:a.funcionarioId,acao:'SOLICITADA',detalhes:json(d.itens)}});return t;
  })}
- private async semLotes(tx:Tx,e:number,p:number,principal:boolean,quantidade:number,reservada:number,solicitada:number){
-  // Temporary safety gate until lot location and transfer allocations are implemented.
-  const lotes=principal?await tx.loteProduto.aggregate({where:{empresaId:e,produtoId:p},_sum:{quantidade:true}}):null;
-  if(quantidade-reservada-(lotes?._sum.quantidade??0)<solicitada)throw new ConflictException('Saldo livre sem lote insuficiente. Transferência de lotes ainda não está liberada.');
+ private async saldoLivre(tx:Tx,e:number,p:number,id:string,quantidade:number,reservada:number,solicitada:number){
+  if(quantidade-reservada<solicitada)throw new ConflictException('Saldo disponível insuficiente na origem.');
+  const lotes=await tx.loteProduto.findMany({where:{empresaId:e,produtoId:p,depositoId:id}});
+  return planejarBaixa(lotes,quantidade,solicitada,new Date().toISOString().slice(0,10),false);
  }
  async acao(e:number,a:AtorDeposito,id:string,d:AcaoTransferenciaDto){return this.tx(async tx=>{
   await tx.$queryRaw`SELECT "id" FROM "TransferenciaDeposito" WHERE "empresaId"=${e} AND "id"=${id} FOR UPDATE`;
   const t=await tx.transferenciaDeposito.findFirst({where:{empresaId:e,id},include:{itens:{orderBy:{produtoId:'asc'}}}});if(!t)throw new NotFoundException('Transferência não encontrada.');
   if(t.atualizadoEm.toISOString()!==d.versao)throw new ConflictException('Transferência alterada. Atualize a consulta.');
   const destino=['RECEBER','DIVERGENCIA'].includes(d.acao);
-  await this.lockDep(tx,e,[t.origemId,t.destinoId]);const origem=await this.dep(tx,e,t.origemId);await this.dep(tx,e,t.destinoId);
+  await this.lockDep(tx,e,[t.origemId,t.destinoId]);await this.dep(tx,e,t.origemId);await this.dep(tx,e,t.destinoId);
   await this.permitir(tx,e,destino?t.destinoId:t.origemId,a,d.acao);
   const allowed:Record<string,string[]>={APROVAR:['SOLICITADA'],SEPARAR:['APROVADA'],DESPACHAR:['SEPARADA'],RECEBER:['EM_TRANSITO','PARCIAL'],DIVERGENCIA:['EM_TRANSITO','PARCIAL'],CANCELAR:['SOLICITADA','APROVADA','SEPARADA']};
   if(!allowed[d.acao]?.includes(t.status))throw new ConflictException('Ação incompatível com a situação atual.');
@@ -68,13 +68,13 @@ export class DepositosService{
   for(const i of t.itens)await travarProduto(tx,e,i.produtoId);
   let status=t.status;
   if(d.acao==='APROVAR'){
-   for(const i of t.itens){const s=await tx.saldoDeposito.findUnique({where:key(e,t.origemId,i.produtoId)});if(!s)throw new ConflictException('Produto sem saldo na origem.');await this.semLotes(tx,e,i.produtoId,origem.principal,s.quantidade,s.reservada,i.quantidade);await tx.saldoDeposito.update({where:key(e,t.origemId,i.produtoId),data:{reservada:{increment:i.quantidade}}})}status='APROVADA';
+   for(const i of t.itens){const s=await tx.saldoDeposito.findUnique({where:key(e,t.origemId,i.produtoId)});if(!s)throw new ConflictException('Produto sem saldo na origem.');await this.saldoLivre(tx,e,i.produtoId,t.origemId,s.quantidade,s.reservada,i.quantidade);await tx.saldoDeposito.update({where:key(e,t.origemId,i.produtoId),data:{reservada:{increment:i.quantidade}}})}status='APROVADA';
   }else if(d.acao==='SEPARAR')status='SEPARADA';
   else if(d.acao==='DESPACHAR'){
-   for(const i of t.itens){const s=await tx.saldoDeposito.findUnique({where:key(e,t.origemId,i.produtoId)});if(!s||s.reservada<i.quantidade)throw new ConflictException('Reserva indisponível.');await this.semLotes(tx,e,i.produtoId,origem.principal,s.quantidade,s.reservada-i.quantidade,i.quantidade);await tx.saldoDeposito.update({where:key(e,t.origemId,i.produtoId),data:{quantidade:{decrement:i.quantidade},reservada:{decrement:i.quantidade}}})}status='EM_TRANSITO';
+   for(const i of t.itens){const s=await tx.saldoDeposito.findUnique({where:key(e,t.origemId,i.produtoId)});if(!s||s.reservada<i.quantidade)throw new ConflictException('Reserva indisponível.');const baixas=await this.saldoLivre(tx,e,i.produtoId,t.origemId,s.quantidade,s.reservada-i.quantidade,i.quantidade);const alocacoes=[] as {loteId:number;numeroLote:string|null;validade:string|null;quantidade:number;recebida:number}[];for(const {lote,quantidade} of baixas){await tx.loteProduto.update({where:{id:lote.id},data:{quantidade:{decrement:quantidade}}});alocacoes.push({loteId:lote.id,numeroLote:lote.numeroLote,validade:lote.dataVencimento?.toISOString()??null,quantidade,recebida:0})}await tx.itemTransferenciaDeposito.update({where:{id:i.id},data:{lotesEmTransito:json(alocacoes)}});await tx.produto.update({where:{id:i.produtoId},data:{atualizadoEm:new Date()}});await tx.saldoDeposito.update({where:key(e,t.origemId,i.produtoId),data:{quantidade:{decrement:i.quantidade},reservada:{decrement:i.quantidade}}})}status='EM_TRANSITO';
   }else if(d.acao==='RECEBER'){
    if(!d.itens?.length||new Set(d.itens.map(i=>i.produtoId)).size!==d.itens.length)throw new BadRequestException('Informe quantidades recebidas sem duplicidades.');
-   for(const i of d.itens){const item=t.itens.find(x=>x.produtoId===i.produtoId);if(!item||i.quantidade>item.quantidade-item.recebida)throw new BadRequestException('Quantidade superior ao saldo em trânsito.');await tx.saldoDeposito.upsert({where:key(e,t.destinoId,i.produtoId),create:{empresaId:e,depositoId:t.destinoId,produtoId:i.produtoId,quantidade:i.quantidade},update:{quantidade:{increment:i.quantidade}}});await tx.itemTransferenciaDeposito.update({where:{id:item.id},data:{recebida:{increment:i.quantidade}}});item.recebida+=i.quantidade}
+   for(const i of d.itens){const item=t.itens.find(x=>x.produtoId===i.produtoId);if(!item||i.quantidade>item.quantidade-item.recebida)throw new BadRequestException('Quantidade superior ao saldo em trânsito.');await tx.saldoDeposito.upsert({where:key(e,t.destinoId,i.produtoId),create:{empresaId:e,depositoId:t.destinoId,produtoId:i.produtoId,quantidade:i.quantidade},update:{quantidade:{increment:i.quantidade}}});const lotes=(item.lotesEmTransito??[]) as unknown as {loteId:number;numeroLote:string|null;validade:string|null;quantidade:number;recebida:number}[];const semLote=item.quantidade-lotes.reduce((sum,l)=>sum+l.quantidade,0);const semLoteRecebido=item.recebida-lotes.reduce((sum,l)=>sum+l.recebida,0);let restante=Math.max(0,i.quantidade-(semLote-semLoteRecebido));for(const l of lotes){const q=Math.min(restante,l.quantidade-l.recebida);if(q<=0)continue;await tx.loteProduto.create({data:{empresaId:e,produtoId:i.produtoId,depositoId:t.destinoId,numeroLote:l.numeroLote,dataVencimento:l.validade?new Date(l.validade):null,quantidade:q}});l.recebida+=q;restante-=q}if(restante!==0)throw new ConflictException('Alocação dos lotes divergente.');await tx.itemTransferenciaDeposito.update({where:{id:item.id},data:{recebida:{increment:i.quantidade},lotesEmTransito:json(lotes)}});await tx.produto.update({where:{id:i.produtoId},data:{atualizadoEm:new Date()}});item.recebida+=i.quantidade}
    status=t.itens.every(i=>i.recebida===i.quantidade)?'RECEBIDA':'PARCIAL';
   }else if(d.acao==='CANCELAR'){
    if(t.status!=='SOLICITADA')for(const i of t.itens)await tx.saldoDeposito.update({where:key(e,t.origemId,i.produtoId),data:{reservada:{decrement:i.quantidade}}});status='CANCELADA';

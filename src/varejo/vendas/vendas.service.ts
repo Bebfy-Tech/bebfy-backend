@@ -1,3 +1,4 @@
+import {escolherDeposito,definirDepositoOperacao,saldoOperacao} from '../../produtos/depositos/operacao-deposito';
 import { resolverEmbalagemVenda } from './embalagem-venda';
 import {travarProduto,baixarLotes} from '../../produtos/lotes/rastreabilidade';
 import {iniciarOperacao} from '../../common/idempotencia';
@@ -97,6 +98,8 @@ export class VendasService {
     let subtotal = 0;
 
 
+    const deposito=modulos.MULTI_DEPOSITOS?await escolherDeposito(tx,empresaId,createVendaDto.funcionarioId,'VENDER',caixa.depositoId):null;
+    if(deposito)await definirDepositoOperacao(tx,deposito.id);
     const consumo = new Map<number, number>();
     const fatores = new Map<number, number>();
     for (const [indice, item] of createVendaDto.itens.entries()) {
@@ -104,7 +107,8 @@ export class VendasService {
       if(!produto)throw new NotFoundException(`Produto ID ${item.produtoId} não encontrado nesta empresa.`);
       const resolvido = await resolverEmbalagemVenda(tx, empresaId, produto, item);
       const total = (consumo.get(produto.id) ?? 0) + resolvido.unidades;
-      if(total > produto.estoqueAtual)throw new BadRequestException(`Estoque insuficiente para "${produto.nome}". Disponível: ${produto.estoqueAtual}, Solicitado: ${total}`);
+      const disponivel=deposito?(await saldoOperacao(tx,empresaId,deposito.id,produto.id)).disponivel:produto.estoqueAtual;
+      if(total > disponivel)throw new BadRequestException(`Estoque insuficiente para "${produto.nome}". Disponível: ${disponivel}, Solicitado: ${total}`);
       consumo.set(produto.id,total);
       fatores.set(indice,resolvido.fator);
       subtotal += item.quantidade * resolvido.preco;
@@ -208,7 +212,8 @@ export class VendasService {
         const resolvido = await resolverEmbalagemVenda(tx,empresaId,produto,item,true);
         if(resolvido.fator !== fatores.get(indice))throw new ConflictException('Conversão alterada durante a venda. Atualize o PDV.');
         const unidadesParaAbater = resolvido.unidades;
-        if(produto.estoqueAtual<unidadesParaAbater)throw new BadRequestException('Estoque insuficiente durante a finalização da venda.');
+        const saldo=deposito?await saldoOperacao(tx,empresaId,deposito.id,produto.id):{quantidade:produto.estoqueAtual,disponivel:produto.estoqueAtual,reservada:0};
+        if(saldo.disponivel<unidadesParaAbater)throw new BadRequestException('Estoque insuficiente durante a finalização da venda.');
 
         const itemGravado = await tx.itemVenda.create({
           data: {
@@ -225,7 +230,7 @@ export class VendasService {
           },
         });
 
-        await baixarLotes(tx,empresaId,produto.id,produto.estoqueAtual,unidadesParaAbater,itemGravado.id);
+        await baixarLotes(tx,empresaId,produto.id,saldo.quantidade,unidadesParaAbater,itemGravado.id,deposito?.id);
         const baixa = await tx.produto.updateMany({
           where: { id: item.produtoId, empresaId, ativo: true, estoqueAtual: { gte: unidadesParaAbater }, precoCusto:produto.precoCusto, retornavel:produto.retornavel,tipoVasilhameId:produto.tipoVasilhameId },
           data: { estoqueAtual: { decrement: unidadesParaAbater } },
@@ -416,6 +421,7 @@ export class VendasService {
       if(Number(conciliado._sum.valor??0)>0)throw new BadRequestException('Estorne as conciliações financeiras antes de cancelar a venda.');
       if(venda.clienteId)await tx.cliente.updateMany({where:{id:venda.clienteId,empresaId},data:{atualizadoEm:new Date()}});
 
+      if(venda.caixa?.depositoId && venda.caixa.depositoId!=='principal-'+empresaId)await definirDepositoOperacao(tx,venda.caixa.depositoId);
       // 1. Devolve os produtos e os lotes efetivamente baixados; vendas legadas não inventam vínculos.
       for(const produtoId of [...new Set(venda.itens.map(i=>i.produtoId))].sort((a,b)=>a-b))await travarProduto(tx,empresaId,produtoId);
       for (const item of venda.itens) {

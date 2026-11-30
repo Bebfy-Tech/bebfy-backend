@@ -18,8 +18,8 @@ export function planejarBaixa<T extends {id:number;quantidade:number;dataVencime
  for(const lote of elegiveis){if(restante<=0)break;const quantidade=Math.min(restante,lote.quantidade);baixas.push({lote,quantidade});restante-=quantidade;}
  return baixas;
 }
-export async function baixarLotes(tx:Tx,empresaId:number,produtoId:number,saldo:number,qtd:number,itemVendaId?:string){
- const lotes=await tx.loteProduto.findMany({where:{empresaId,produtoId}});
+export async function baixarLotes(tx:Tx,empresaId:number,produtoId:number,saldo:number,qtd:number,itemVendaId?:string,depositoId?:string){
+ const lotes=await tx.loteProduto.findMany({where:{empresaId,produtoId,...(depositoId?{depositoId}:{})}});
  const hoje=new Date(Date.now()-3*3600000).toISOString().slice(0,10);
  const baixas=planejarBaixa(lotes,saldo,qtd,hoje,Boolean(itemVendaId));
  for(const {lote,quantidade} of baixas){
