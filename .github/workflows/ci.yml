@@ -68,6 +68,10 @@ jobs:
         run: npm run build
       - name: PostgreSQL multi-tenant and concurrent sales integration tests
         run: npm run test:integration
+      - name: Commercial wholesale API integration with isolated feature flag
+        env:
+          BEBFY_COMERCIAL_ATACADO_ENABLED: 'true'
+        run: npx vitest run --config vitest.config.comercial.ts
       - name: Audit stored password hashes without exposing credentials
         run: npm run security:audit-passwords
       - name: Create idempotent demo company in disposable PostgreSQL
