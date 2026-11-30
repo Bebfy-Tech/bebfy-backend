@@ -38,6 +38,18 @@ export class DepositosService{
   const custos=gestor(a)?null:await this.db.acessoDeposito.findMany({where:{empresaId:e,funcionarioId:a.funcionarioId,permissoes:{has:'CUSTO'}},select:{depositoId:true}});
   return {total,pagina:page,limite:50,itens:rows.map(x=>({...x,disponivel:x.quantidade-x.reservada,produto:{id:x.produto.id,nome:x.produto.nome,codigoBarras:x.produto.codigoBarras,...(!custos||custos.some(c=>c.depositoId===x.depositoId)?{precoCusto:x.produto.precoCusto}: {})}}))};
  }
+ async posicaoVenda(e:number,a:AtorDeposito,caixaId:string){
+  const caixa=await this.db.caixa.findFirst({where:{empresaId:e,id:caixaId,operadorId:a.funcionarioId,status:'ABERTO'},select:{depositoId:true}});
+  if(!caixa?.depositoId)throw new NotFoundException('Caixa aberto não encontrado.');
+  const id=caixa.depositoId;const d=await this.dep(this.db,e,id);if(!d.permiteVenda)throw new ForbiddenException('Depósito indisponível para vendas.');await this.permitir(this.db,e,id,a,'VENDER');
+  const hoje=new Date(new Date(Date.now()-3*3600000).toISOString().slice(0,10)+'T00:00:00.000Z');
+  const [saldos,vencidos]=await this.db.$transaction([
+   this.db.saldoDeposito.findMany({where:{empresaId:e,depositoId:id},select:{produtoId:true,quantidade:true,reservada:true}}),
+   this.db.loteProduto.groupBy({by:['produtoId'],where:{empresaId:e,depositoId:id,dataVencimento:{lt:hoje}},_sum:{quantidade:true}})
+  ],{isolationLevel:Prisma.TransactionIsolationLevel.RepeatableRead});
+  const mapa=new Map(vencidos.map(l=>[l.produtoId,l._sum.quantidade??0]));
+  return {depositoId:id,nome:d.nome,saldos:saldos.map(x=>({produtoId:x.produtoId,disponivel:Math.max(0,Math.min(x.quantidade-x.reservada,x.quantidade-(mapa.get(x.produtoId)??0)))}))};
+ }
  async resumo(e:number,a:AtorDeposito){
   const ds=await this.listar(e,a),ids=ds.map(d=>d.id);
   const pendentes=await this.db.transferenciaDeposito.count({where:{empresaId:e,status:{notIn:['RECEBIDA','CANCELADA']},...this.filtroTransfer(a)}});
