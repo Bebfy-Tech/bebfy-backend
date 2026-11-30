@@ -29,6 +29,7 @@ export class ProdutosService {
       include: {
         categoria: true,
         lotes: true,
+        embalagens: {where:{empresaId,ativo:true},select:{id:true,nome:true,codigoBarras:true,fatorConversao:true,precoVenda:true,ativo:true},orderBy:[{fatorConversao:'asc'},{nome:'asc'}]},
       },
       orderBy: {
         criadoEm: 'desc',
@@ -88,10 +89,23 @@ export class ProdutosService {
     });
 
     if (!produto) {
+      const encontrado=await this.buscarCodigoEmbalagem(codigo,empresaId);
+      if(encontrado)return encontrado;
       throw new NotFoundException('Produto não encontrado pelo código de barras nesta empresa.');
     }
 
     return produto;
+  }
+
+  private async buscarCodigoEmbalagem(codigo:string,empresaId:number){
+    const embalagem=await this.prisma.produtoEmbalagem.findFirst({
+      where:{empresaId,codigoBarras:codigo,ativo:true,produto:{empresaId,ativo:true}},
+      select:{id:true,nome:true,codigoBarras:true,fatorConversao:true,precoVenda:true,ativo:true,
+        produto:{select:{id:true,nome:true,codigoBarras:true,precoVendaVarejo:true,precoVendaAtacado:true,fardoQuantidade:true,retornavel:true,estoqueAtual:true,ativo:true,unidadeMedida:true,unidadeEmbalagemSigla:true,tipoVasilhameId:true}}}
+    });
+    if(!embalagem)return null;
+    const {produto,...embalagemEncontrada}=embalagem;
+    return {...produto,embalagemEncontrada};
   }
 
   async buscarInteligente(termo: string, empresaId: number) {
@@ -120,6 +134,8 @@ export class ProdutosService {
     if (produtoPorCodigo) {
       return [produtoPorCodigo];
     }
+    const embalagemEncontrada=await this.buscarCodigoEmbalagem(termo,empresaId);
+    if(embalagemEncontrada)return [embalagemEncontrada];
 
     return this.prisma.produto.findMany({
       where: {

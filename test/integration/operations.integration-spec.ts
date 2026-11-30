@@ -80,6 +80,20 @@ describe('API operacional: contratos integrados e segurança por empresa', () =>
     const code = await request(server).get('/produtos/codigo-barras/' + created.body.codigoBarras).set(headers());
     expect(code.status).toBe(200);
     expect(code.body.id).toBe(produtoId);
+    const barrasEmbalagem='QA-'+randomUUID();
+    const emb=await request(server).post('/produtos/'+produtoId+'/embalagens').set(headers())
+      .send({nome:'Caixa QA',codigoBarras:barrasEmbalagem,fatorConversao:12,precoVenda:100,ativo:true});
+    expect(emb.status).toBe(201);
+    const leitura=await request(server).get('/produtos/codigo-barras/'+barrasEmbalagem).set(headers());
+    expect(leitura.status).toBe(200);
+    expect(leitura.body).toMatchObject({id:produtoId,embalagemEncontrada:{id:emb.body.id,fatorConversao:12}});
+    const busca=await request(server).get('/produtos/buscar').query({q:barrasEmbalagem}).set(headers());
+    expect(busca.status).toBe(200);
+    expect(busca.body[0].embalagemEncontrada.id).toBe(emb.body.id);
+    const catalogo=await request(server).get('/produtos').set(headers());
+    expect(catalogo.body.find((p:any)=>p.id===produtoId).embalagens).toEqual(expect.arrayContaining([expect.objectContaining({id:emb.body.id})]));
+    expect((await request(server).delete('/produtos/'+produtoId+'/embalagens/'+emb.body.id).set(headers())).status).toBe(200);
+    expect((await request(server).get('/produtos/codigo-barras/'+barrasEmbalagem).set(headers())).status).toBe(404);
     const edited = await request(server).patch('/produtos/' + produtoId).set(headers())
       .send({ precoVendaVarejo: 11 });
     expect(edited.status).toBe(200);
