@@ -2,7 +2,7 @@ name: Bebfy Backend CI
 
 on:
   push:
-    branches: [main, refactor/backend-stabilization, refactor/codigo-chatgpt, refactor/codigo-chatgpt-2]
+    branches: [main, refactor/backend-stabilization, refactor/codigo-chatgpt, refactor/codigo-chatgpt-2, refactor/atacado-backend]
   pull_request:
     branches: [main]
 
