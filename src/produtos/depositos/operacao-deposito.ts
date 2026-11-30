@@ -12,7 +12,7 @@ export async function escolherDeposito(tx:Tx,empresaId:number,funcionarioId:stri
   if(!f)throw new ForbiddenException('Funcionário indisponível.');
   if(!['PROPRIETARIO','ADMINISTRADOR','GERENTE'].includes(f.cargo)){
    const acesso=await tx.acessoDeposito.findUnique({where:{empresaId_depositoId_funcionarioId:{empresaId,depositoId:dep.id,funcionarioId}}});
-   if(!acesso?.permissoes.includes(acao))throw new ForbiddenException('Operação não autorizada neste depósito.');
+   if(!acesso?.permissoes.includes(acao)||!acesso.permissoes.includes('CONSULTAR'))throw new ForbiddenException('Operação não autorizada neste depósito.');
   }
  }
  return dep;

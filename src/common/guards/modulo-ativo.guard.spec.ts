@@ -20,8 +20,8 @@ describe('Acesso por plano e exceção',()=>{
   it('não libera recursos de atacado pendentes nem por exceção',()=>{expect(resolverModulos({plano:{modulosPadrao:['PEDIDOS_ATACADO']},modulosAtivos:[{modulo:'ROTAS_CAMINHOES',ativo:true}]}).ROTAS_CAMINHOES).toBe(false);});
   it('Basic não herda módulos do Pro',()=>{expect(resolverModulos({plano:{modulosPadrao:MODULOS_PADRAO.VAREJO_BASICO},modulosAtivos:[]}).COMPRAS_FORNECEDORES).toBe(false);});
   it('mantém o catálogo completo de 16 módulos sem liberar funcionalidades futuras',()=>{
-    expect(MODULOS_IMPLEMENTADOS).toHaveLength(7);
-    expect(MODULOS_PENDENTES).toHaveLength(9);
+    expect(MODULOS_IMPLEMENTADOS).toHaveLength(process.env.BEBFY_MULTI_DEPOSITOS_ENABLED==='true'?8:7);
+    expect(MODULOS_PENDENTES).toHaveLength(process.env.BEBFY_MULTI_DEPOSITOS_ENABLED==='true'?8:9);
     expect(new Set([...MODULOS_IMPLEMENTADOS,...MODULOS_PENDENTES])).toEqual(new Set(Object.values(NomeModulo)));
     const efetivos=resolverModulos({plano:{modulosPadrao:Object.values(NomeModulo)},modulosAtivos:MODULOS_PENDENTES.map(modulo=>({modulo,ativo:true}))});
     for(const modulo of MODULOS_PENDENTES) expect(efetivos[modulo]).toBe(false);

@@ -1,3 +1,4 @@
+import {consultarModulos} from '../../common/modulos/plano-modulos';
 import {escolherDeposito} from '../../produtos/depositos/operacao-deposito';
 import {iniciarOperacao} from '../../common/idempotencia';
 import {
@@ -24,6 +25,8 @@ export class CaixaService {
       if(lock.count!==1)throw new NotFoundException('Operador não encontrado ou inativo nesta empresa.');
       const aberto=await tx.caixa.findFirst({where:{empresaId,operadorId:abrirCaixaDto.operadorId,status:StatusCaixa.ABERTO}});
       if(aberto)throw new BadRequestException('Já existe um caixa ABERTO para este operador nesta empresa.');
+      const modulos=await consultarModulos(tx,empresaId);
+      if(modulos.MULTI_DEPOSITOS&&!abrirCaixaDto.depositoId)throw new BadRequestException('Selecione o depósito para abertura do caixa.');
       const deposito=abrirCaixaDto.depositoId?await escolherDeposito(tx,empresaId,abrirCaixaDto.operadorId,'VENDER',abrirCaixaDto.depositoId):undefined;
       return tx.caixa.create({data:{empresaId,...(deposito?{depositoId:deposito.id}:{}),operadorId:abrirCaixaDto.operadorId,saldoInicial:abrirCaixaDto.saldoInicial,status:StatusCaixa.ABERTO}});
     });

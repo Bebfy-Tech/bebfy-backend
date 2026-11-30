@@ -1,3 +1,4 @@
+import {consultarModulos} from '../../common/modulos/plano-modulos';
 import { buscarFornecedorDocumento } from '../fornecedores/documento-fornecedor';
 import { BadRequestException, ConflictException, Injectable } from '@nestjs/common';
 import { XMLParser, XMLValidator } from 'fast-xml-parser';
@@ -82,6 +83,7 @@ export class ImportacaoXmlService {
     try {
       return await this.prisma.$transaction(async tx=>{
         await tx.empresa.update({where:{id:empresaId},data:{atualizadoEm:new Date()}});
+        if((await consultarModulos(tx,empresaId)).MULTI_DEPOSITOS)throw new BadRequestException('Importação direta de XML indisponível com múltiplos depósitos. Registre o recebimento de compra com depósito de destino.');
         if(await tx.recebimentoCompra.findFirst({where:{empresaId,chaveNfe:nf.chave}}))throw new ConflictException('NF-e já registrada em recebimento manual.');
         let fornecedor=await buscarFornecedorDocumento(tx,empresaId,nf.fornecedor.cnpj);
         if(fornecedor){const lock=await tx.fornecedor.updateMany({where:{id:fornecedor.id,empresaId,ativo:true,cnpj:fornecedor.cnpj},data:{ativo:true}});if(!lock.count)throw new BadRequestException('Fornecedor alterado ou inativo. Atualize a prévia.');}

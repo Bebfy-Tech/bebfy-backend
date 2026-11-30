@@ -37,7 +37,7 @@ export class InventariosService {
   listar(empresaId: number) {
     return this.prisma.inventarioEstoque.findMany({
       where: { empresaId }, orderBy: [{ status: 'asc' }, { criadoEm: 'desc' }], take: 50,
-      select: { id: true, status: true, revisao: true, criadoEm: true, encerradoEm: true, abertoPorId: true, encerradoPorId: true, _count: { select: { itens: true } } },
+      select: { id: true, depositoId:true, status: true, revisao: true, criadoEm: true, encerradoEm: true, abertoPorId: true, encerradoPorId: true, _count: { select: { itens: true } } },
     });
   }
 

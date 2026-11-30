@@ -1,0 +1,25 @@
+import {ConflictException} from '@nestjs/common';
+import {Prisma} from '@prisma/client';
+import {resolverModulos} from '../common/modulos/plano-modulos';
+type Tx=Prisma.TransactionClient;
+export async function acessoDepositos(tx:Tx,empresaId:number){
+ const empresa=await tx.empresa.findUniqueOrThrow({where:{id:empresaId},select:{plano:{select:{modulosPadrao:true}},modulosAtivos:{select:{modulo:true,ativo:true}}}});
+ return resolverModulos(empresa).MULTI_DEPOSITOS;
+}
+export async function protegerTransicaoDepositos(tx:Tx,empresaId:number,antes:boolean){
+ const depois=await acessoDepositos(tx,empresaId);
+ if(antes===depois)return;
+ if(!antes&&depois){
+  if(await tx.inventarioEstoque.count({where:{empresaId,status:'ABERTO'}})||await tx.caixa.count({where:{empresaId,status:'ABERTO'}}))throw new ConflictException('Feche os caixas e inventários antes de ativar múltiplos depósitos.');
+  return;
+ }
+ const outros=await tx.deposito.findMany({where:{empresaId,principal:false},select:{id:true,ativo:true}});
+ const ids=outros.map(d=>d.id);
+ if(outros.some(d=>d.ativo)||await tx.saldoDeposito.count({where:{empresaId,depositoId:{in:ids},OR:[{quantidade:{gt:0}},{reservada:{gt:0}}]}})||await tx.transferenciaDeposito.count({where:{empresaId,status:{notIn:['RECEBIDA','CANCELADA']}}})||await tx.inventarioEstoque.count({where:{empresaId,status:'ABERTO'}})||await tx.caixa.count({where:{empresaId,status:'ABERTO'}}))throw new ConflictException('Conclua transferências, feche caixas e inventários, devolva o estoque ao principal e inative os depósitos auxiliares antes de desativar.');
+ // A historical sale or receipt may still be reversed to its original warehouse.
+ // Keep the entitlement until a dedicated administrative reconciliation is available.
+ if(await tx.caixa.count({where:{empresaId,depositoId:{in:ids},vendas:{some:{}}}})||await tx.recebimentoCompra.count({where:{empresaId,depositoId:{in:ids}}}))throw new ConflictException('Há histórico de vendas ou recebimentos em depósito auxiliar. Desativação exige reconciliação administrativa para preservar estornos.');
+}
+export async function lockEmpresaDepositos(tx:Tx,empresaId:number){
+ await tx.$queryRaw`SELECT id FROM empresas WHERE id=${empresaId} FOR UPDATE`;
+}

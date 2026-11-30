@@ -6,6 +6,7 @@ import { inicializarCadastros } from '../financeiro/cadastros-padroes';
 import { Injectable, NotFoundException, ConflictException, BadRequestException } from '@nestjs/common';
 import { PrismaService } from '../core/prisma/prisma.service';
 import { StatusEmpresa, NomeModulo, Prisma } from '@prisma/client';
+import {acessoDepositos,protegerTransicaoDepositos,lockEmpresaDepositos} from './depositos-entitlement';
 import { MODULOS_PADRAO, MODULOS_IMPLEMENTADOS, resolverModulos } from '../common/modulos/plano-modulos';
 import { CriarEmpresaDto } from './dto/criar-empresa.dto';
 import { CriarCobrancaSaasDto } from './dto/cobranca-saas.dto';
@@ -868,7 +869,11 @@ export class SaasService {
     return this.prisma.$transaction(async tx=>{
       const empresa=await tx.empresa.findUnique({where:{id:empresaId},select:{id:true}});
       if(!empresa)throw new NotFoundException('Distribuidora não encontrada.');
+      const relevante=key==='MULTI_DEPOSITOS'||key==='ESTOQUE_LOTES';
+      if(relevante)await lockEmpresaDepositos(tx,empresaId);
+      const antes=relevante?await acessoDepositos(tx,empresaId):false;
       await tx.empresaModulo.deleteMany({where:{empresaId,modulo:key}});
+      if(relevante)await protegerTransicaoDepositos(tx,empresaId,antes);
       const atual=await tx.empresa.findUniqueOrThrow({where:{id:empresaId},select:{
         plano:{select:{modulosPadrao:true}},modulosAtivos:{select:{modulo:true,ativo:true}},
       }});
@@ -896,19 +901,16 @@ export class SaasService {
     await this.buscarEmpresaPorId(empresaId);
     if (ativo && !MODULOS_IMPLEMENTADOS.includes(modulo)) throw new BadRequestException('Módulo ainda não disponível para operação.');
 
-    return this.prisma.empresaModulo.upsert({
-      where: {
-        empresaId_modulo: {
-          empresaId,
-          modulo,
-        },
-      },
-      update: { ativo },
-      create: {
-        empresaId,
-        modulo,
-        ativo,
-      },
+    return this.prisma.$transaction(async tx=>{
+      await lockEmpresaDepositos(tx,empresaId);
+      const relevante=modulo==='MULTI_DEPOSITOS'||modulo==='ESTOQUE_LOTES';
+      const antes=relevante?await acessoDepositos(tx,empresaId):false;
+      const registro=await tx.empresaModulo.upsert({where:{empresaId_modulo:{empresaId,modulo}},update:{ativo},create:{empresaId,modulo,ativo}});
+      if(relevante){
+        await protegerTransicaoDepositos(tx,empresaId,antes);
+        if(modulo==='MULTI_DEPOSITOS'&&ativo&&!await acessoDepositos(tx,empresaId))throw new BadRequestException('Ative o módulo de lotes antes de múltiplos depósitos.');
+      }
+      return registro;
     });
   }
 
@@ -924,12 +926,13 @@ export class SaasService {
     const existe = await this.prisma.plano.findUnique({ where: { id } });
     if (!existe) throw new NotFoundException('Plano não encontrado.');
     if (dto.modulosPadrao?.some(m => !MODULOS_IMPLEMENTADOS.includes(m))) throw new BadRequestException('Selecione apenas módulos disponíveis.');
-    return this.prisma.plano.update({
-      where: { id },
-      data: { ...(dto.nome !== undefined ? { nome: dto.nome } : {}),
-        ...(dto.tipo !== undefined ? { tipo: dto.tipo } : {}),
-        ...(dto.precoMensal !== undefined ? { precoMensal: dto.precoMensal } : {}),
-        ...(dto.modulosPadrao !== undefined ? { modulosPadrao: dto.modulosPadrao } : {}) },
+    return this.prisma.$transaction(async tx=>{
+      const empresas=dto.modulosPadrao!==undefined?await tx.empresa.findMany({where:{planoId:id},select:{id:true},orderBy:{id:'asc'}}):[];
+      const anteriores=new Map<number,boolean>();
+      for(const e of empresas){await lockEmpresaDepositos(tx,e.id);anteriores.set(e.id,await acessoDepositos(tx,e.id));}
+      const plano=await tx.plano.update({where:{id},data:{...(dto.nome!==undefined?{nome:dto.nome}:{}),...(dto.tipo!==undefined?{tipo:dto.tipo}:{}),...(dto.precoMensal!==undefined?{precoMensal:dto.precoMensal}:{}),...(dto.modulosPadrao!==undefined?{modulosPadrao:dto.modulosPadrao}:{})}});
+      for(const [empresaId,antes] of anteriores)await protegerTransicaoDepositos(tx,empresaId,antes);
+      return plano;
     });
   }
 
@@ -976,11 +979,13 @@ export class SaasService {
       await tx.$queryRaw`SELECT id FROM empresas WHERE id=${empresaId} FOR UPDATE`;
       const atual = await tx.empresa.findUniqueOrThrow({where:{id:empresaId},select:{planoId:true,plano:{select:{nome:true,precoMensal:true}}}});
       // A plan switch deliberately resets old entitlements, including add-ons.
+      const antes=await acessoDepositos(tx,empresaId);
       if(atual.planoId !== planoId){
         await tx.empresaModulo.deleteMany({where:{empresaId}});
         if(operadorId)await tx.saasFinanceiroEvento.create({data:{empresaId,operadorId,acao:'ASSINATURA_PLANO_ALTERADO',descricao:(atual.plano?atual.plano.nome+' (#'+atual.planoId+') · R$ '+atual.plano.precoMensal.toFixed(2):'Sem plano')+' → '+plano.nome+' (#'+plano.id+') · R$ '+plano.precoMensal.toFixed(2)+' / mês'}});
       }
-      return tx.empresa.update({where:{id:empresaId},data:{planoId},include:{plano:true,modulosAtivos:true}});
+      const empresa=await tx.empresa.update({where:{id:empresaId},data:{planoId},include:{plano:true,modulosAtivos:true}});
+      await protegerTransicaoDepositos(tx,empresaId,antes);return empresa;
     });
   }
 }
