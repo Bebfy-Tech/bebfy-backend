@@ -7,6 +7,7 @@ import {PrismaClient} from '@prisma/client';
 const compiled=[resolve(process.cwd(),'dist/src/produtos/depositos/depositos.service.js'),resolve(process.cwd(),'dist/produtos/depositos/depositos.service.js')].find(existsSync);
 if(!compiled)throw Error('Compile o backend antes dos testes.');
 const {DepositosService}=require(compiled);
+const {EstoqueAvancadoService}=require(compiled.replace('depositos/depositos.service.js','estoque-avancado/estoque-avancado.service.js'));
 describe('Depósitos: contabilidade real, lotes e permissões',()=>{
  const db=new PrismaClient(),svc=new DepositosService(db);
  afterAll(async()=>{await db.$disconnect()});
@@ -71,5 +72,27 @@ describe('Depósitos: contabilidade real, lotes e permissões',()=>{
   await expect(svc.posicaoVenda(a.e,a.a,caixa.id)).rejects.toThrow();
 
   await expect(svc.salvar(a.e,a.a,{codigo:'AUX',nome:'Auxiliar',ativo:false,permiteVenda:true,permiteCompra:true},d.id)).rejects.toThrow();
+  const avancado=new EstoqueAvancadoService(db);
+  const item=recebidos[0];const base={depositoId:d.id,produtoId:p.id,loteId:item.id,motivo:'Conferência QA'};
+  await expect(avancado.classificar(b.e,b.a,{...base,origem:'LIVRE',destino:'AVARIA',quantidade:1})).rejects.toThrow();
+  await expect(avancado.classificar(a.e,operador,{...base,origem:'LIVRE',destino:'AVARIA',quantidade:1})).rejects.toThrow();
+  await avancado.classificar(a.e,a.a,{...base,origem:'LIVRE',destino:'AVARIA',quantidade:3});
+  await avancado.classificar(a.e,a.a,{...base,origem:'AVARIA',destino:'QUARENTENA',quantidade:2});
+  expect(await saldo(d.id)).toMatchObject({quantidade:60,avariada:1,quarentena:2});
+  expect(await consolidado()).toBe(100);
+  expect(await svc.posicaoAjuste(a.e,a.a,d.id,p.id)).toMatchObject({disponivel:57});
+  await expect(avancado.classificar(a.e,a.a,{...base,origem:'AVARIA',destino:'BAIXA',quantidade:2})).rejects.toThrow();
+  await avancado.classificar(a.e,a.a,{...base,origem:'QUARENTENA',destino:'LIVRE',quantidade:1});
+  await avancado.classificar(a.e,a.a,{...base,origem:'AVARIA',destino:'BAIXA',quantidade:1});
+  expect(await saldo(d.id)).toMatchObject({quantidade:59,avariada:0,quarentena:1});
+  expect(await consolidado()).toBe(99);
+  expect(await db.loteProduto.findUnique({where:{id:item.id}})).toMatchObject({quantidade:item.quantidade-1,avariada:0,quarentena:1});
+  const bloqueada=await svc.criarTransferencia(a.e,a.a,{origemId:d.id,destinoId:a.principal,itens:[{produtoId:p.id,quantidade:59}]});
+  await expect(acao(bloqueada,'APROVAR')).rejects.toThrow();
+  await expect(avancado.limites(a.e,a.a,{depositoId:d.id,produtoId:p.id,minimo:50,maximo:20})).rejects.toThrow();
+  await avancado.limites(a.e,a.a,{depositoId:d.id,produtoId:p.id,minimo:10,maximo:80});
+  expect(await saldo(d.id)).toMatchObject({minimo:10,maximo:80});
+  const historico=await avancado.historico(a.e,a.a,d.id,p.id);expect(historico.classificacoes.length).toBe(5);expect(historico.movimentos.some((m:any)=>m.tipo==='AVARIA_PERDA')).toBe(true);
+  await expect(db.saldoDeposito.update({where:{empresaId_depositoId_produtoId:{empresaId:a.e,depositoId:d.id,produtoId:p.id}},data:{reservada:59}})).rejects.toThrow();
  },60000);
 });

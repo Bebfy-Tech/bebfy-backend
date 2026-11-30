@@ -150,6 +150,7 @@ export class InventariosService {
           }
           if (p.lotes.length !== lotes.length || lotes.some(l => !p.lotes.some(a => a.id === l.loteId && a.quantidade === l.saldoInicial && a.numeroLote === l.numeroLote && (a.dataVencimento?.toISOString() ?? null) === l.validade)))
             throw new ConflictException('Lotes alterados durante o inventário de ' + i.nome + '. Refaça a contagem.');
+          if(lotes.some(l=>l.contagem!==null&&l.contagem<(p.lotes.find(a=>a.id===l.loteId)?.avariada??0)+(p.lotes.find(a=>a.id===l.loteId)?.quarentena??0)))throw new ConflictException('Contagem inferior às unidades bloqueadas do lote de '+i.nome);
           if (lotes.some(l => l.contagem === null)) throw new BadRequestException('Conclua a contagem de todos os lotes de ' + i.nome + '.');
           if (lotes.reduce((total, l) => total + l.contagem!, 0) > i.contagem!)
             throw new BadRequestException('A soma dos lotes supera a contagem física de ' + i.nome + '.');

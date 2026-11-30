@@ -3,7 +3,7 @@ import {Prisma} from '@prisma/client';
 import {PrismaService} from '../../core/prisma/prisma.service';
 import {travarProduto} from '../lotes/rastreabilidade';
 import {definirDepositoOperacao} from '../depositos/operacao-deposito';
-import {AtorDeposito} from '../depositos/depositos.service';
+import type {AtorDeposito} from '../depositos/depositos.service';
 type Tx=Prisma.TransactionClient;
 type Estado='LIVRE'|'AVARIA'|'QUARENTENA';
 type Movimento={depositoId:string;produtoId:number;loteId?:number;origem:Estado;destino:Estado|'BAIXA';quantidade:number;motivo:string};

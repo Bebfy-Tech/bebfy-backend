@@ -57,7 +57,7 @@ export class MovimentacoesEstoqueService {
         if(!(await consultarModulos(tx,empresaId)).ESTOQUE_LOTES)throw new BadRequestException('Módulo de lotes desativado.');
         const lote=lotes.find(l=>l.id===createDto.loteId);
         if(!lote)throw new BadRequestException('Lote não pertence ao produto desta empresa.');
-        if(ehSaida&&lote.quantidade<createDto.quantidade)throw new BadRequestException('Saldo insuficiente no lote selecionado.');
+        if(ehSaida&&lote.quantidade-lote.avariada-lote.quarentena<createDto.quantidade)throw new BadRequestException('Saldo insuficiente no lote selecionado.');
         const r=await tx.loteProduto.updateMany({where:{empresaId,produtoId:atual.id,id:lote.id,quantidade:lote.quantidade},data:{quantidade:{increment:ehSaida?-createDto.quantidade:createDto.quantidade}}});
         if(!r.count)throw new BadRequestException('Lote alterado. Atualize o estoque.');
         alterados=[{loteId:lote.id,quantidade:createDto.quantidade}];
