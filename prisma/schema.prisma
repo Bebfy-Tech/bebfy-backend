@@ -131,6 +131,9 @@ model Empresa {
   operacoesIdempotentes OperacaoIdempotente[]
   sugestoesCatalogo SugestaoCatalogo[]
   depositos Deposito[]
+  tabelasPreco TabelaPrecoAtacado[]
+  vendedoresAtacado VendedorAtacado[]
+  perfisB2B PerfilClienteB2B[]
 
   @@map("empresas")
 }
@@ -392,6 +395,7 @@ model Funcionario {
   entregas Venda[] @relation("EntregadorVenda")
 
   acessosDeposito AcessoDeposito[]
+  vendedorAtacado VendedorAtacado?
   @@unique([empresaId,id])
   @@unique([empresaId, cpf])
   @@unique([empresaId, codigo])
@@ -500,6 +504,7 @@ model Produto {
   movimentacoesCasco MovimentacaoCasco[]
 
   embalagens ProdutoEmbalagem[]
+  faixasPreco FaixaPrecoAtacado[]
   saldosDeposito SaldoDeposito[]
   itensTransferencia ItemTransferenciaDeposito[]
   catalogoBebidaId String?
@@ -707,6 +712,8 @@ model Cliente {
   contasReceber ContaReceber[]
   movimentacoesCasco MovimentacaoCasco[]
 
+  perfilB2B PerfilClienteB2B?
+  @@unique([empresaId,id])
   @@unique([empresaId, cpfCnpj])
 }
 
@@ -1694,4 +1701,78 @@ model PropostaCompra {
  criadoPor String
  @@index([empresaId,cotacaoId])
  @@unique([cotacaoId,fornecedorId])
+}
+
+model TabelaPrecoAtacado {
+ id String @id @default(uuid())
+ empresaId Int
+ empresa Empresa @relation(fields:[empresaId],references:[id],onDelete:Restrict)
+ nome String @db.VarChar(120)
+ descricao String? @db.VarChar(500)
+ ativo Boolean @default(true)
+ vigenciaInicio DateTime?
+ vigenciaFim DateTime?
+ revisao Int @default(0)
+ criadoEm DateTime @default(now())
+ atualizadoEm DateTime @updatedAt
+ faixas FaixaPrecoAtacado[]
+ clientes PerfilClienteB2B[]
+ @@unique([empresaId,id])
+ @@unique([empresaId,nome])
+ @@index([empresaId,ativo])
+}
+model FaixaPrecoAtacado {
+ id String @id @default(uuid())
+ empresaId Int
+ tabelaId String
+ tabela TabelaPrecoAtacado @relation(fields:[empresaId,tabelaId],references:[empresaId,id],onDelete:Restrict)
+ produtoId Int
+ produto Produto @relation(fields:[empresaId,produtoId],references:[empresaId,id],onDelete:Restrict)
+ minimoUnidades Int
+ precoUnitario Decimal @db.Decimal(18,2)
+ @@unique([tabelaId,produtoId,minimoUnidades])
+ @@index([empresaId,produtoId])
+}
+model VendedorAtacado {
+ id String @id @default(uuid())
+ empresaId Int
+ empresa Empresa @relation(fields:[empresaId],references:[id],onDelete:Restrict)
+ funcionarioId String @unique
+ funcionario Funcionario @relation(fields:[empresaId,funcionarioId],references:[empresaId,id],onDelete:Restrict)
+ ativo Boolean @default(true)
+ comissaoPercentual Decimal @default(0) @db.Decimal(5,2)
+ territorio String? @db.VarChar(160)
+ revisao Int @default(0)
+ criadoEm DateTime @default(now())
+ atualizadoEm DateTime @updatedAt
+ clientes PerfilClienteB2B[]
+ @@unique([empresaId,id])
+ @@unique([empresaId,funcionarioId])
+ @@index([empresaId,ativo])
+}
+model PerfilClienteB2B {
+ id String @id @default(uuid())
+ empresaId Int
+ empresa Empresa @relation(fields:[empresaId],references:[id],onDelete:Restrict)
+ clienteId String @unique
+ cliente Cliente @relation(fields:[empresaId,clienteId],references:[empresaId,id],onDelete:Restrict)
+ tabelaId String?
+ tabela TabelaPrecoAtacado? @relation(fields:[empresaId,tabelaId],references:[empresaId,id],onDelete:Restrict)
+ vendedorId String?
+ vendedor VendedorAtacado? @relation(fields:[empresaId,vendedorId],references:[empresaId,id],onDelete:Restrict)
+ ativo Boolean @default(true)
+ segmento String? @db.VarChar(120)
+ contatoCompras String? @db.VarChar(120)
+ emailCompras String? @db.VarChar(254)
+ prazoDias Int @default(0)
+ pedidoMinimo Decimal @default(0) @db.Decimal(18,2)
+ enderecoEntrega String? @db.VarChar(500)
+ observacao String? @db.VarChar(1000)
+ revisao Int @default(0)
+ criadoEm DateTime @default(now())
+ atualizadoEm DateTime @updatedAt
+ @@unique([empresaId,id])
+ @@unique([empresaId,clienteId])
+ @@index([empresaId,vendedorId])
+ @@index([empresaId,tabelaId])
 }
