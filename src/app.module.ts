@@ -1,3 +1,4 @@
+import { ComercialModule } from './atacado/comercial.module';
 import { Module, NestModule, MiddlewareConsumer } from '@nestjs/common';
 import { ThrottlerModule, ThrottlerGuard } from '@nestjs/throttler';
 import { APP_GUARD } from '@nestjs/core';
@@ -74,6 +75,7 @@ import { ImportacaoXmlModule } from './produtos/importacao-xml/importacao-xml.mo
     FinanceiroModule,
     SaasModule,
     ImportacaoXmlModule,
+    ComercialModule,
   ],
   providers: [
     {

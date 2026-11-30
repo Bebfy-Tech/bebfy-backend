@@ -5,13 +5,16 @@ import { PrismaService } from '../../core/prisma/prisma.service';
 // The operational catalog is explicit: commercial placeholders are not sellable yet.
 // Release switch is opt-in per deployment. Existing customers never inherit the add-on.
 export const MULTI_DEPOSITOS_DISPONIVEL = process.env.BEBFY_MULTI_DEPOSITOS_ENABLED === 'true';
+// Experimental commercial block: disabled unless explicitly enabled in an isolated environment.
+export const COMERCIAL_ATACADO_DISPONIVEL = process.env.BEBFY_COMERCIAL_ATACADO_ENABLED === 'true';
 export const MODULOS_IMPLEMENTADOS: NomeModulo[] = [
   'CAIXA_PDV','FIADOS','VASILHAMES_RETORNAVEIS','ENTREGAS_DELIVERY',
   'ESTOQUE_LOTES','COMPRAS_FORNECEDORES','RELATORIOS_AVANCADOS',
+  ...(COMERCIAL_ATACADO_DISPONIVEL?['TABELA_PRECO_VOLUME' as NomeModulo]:[]),
   ...(MULTI_DEPOSITOS_DISPONIVEL?['MULTI_DEPOSITOS' as NomeModulo]:[]),
 ];
 export const MODULOS_PENDENTES: NomeModulo[] = [
-  'PEDIDOS_ATACADO','TABELA_PRECO_VOLUME','ROTAS_CAMINHOES','CREDITO_B2B',
+  'PEDIDOS_ATACADO',...(!COMERCIAL_ATACADO_DISPONIVEL?['TABELA_PRECO_VOLUME' as NomeModulo]:[]),'ROTAS_CAMINHOES','CREDITO_B2B',
   ...(!MULTI_DEPOSITOS_DISPONIVEL?['MULTI_DEPOSITOS' as NomeModulo]:[]),'PORTAL_B2B','COMODATO_EQUIPAMENTOS','VENDEDORES_EXTERNOS','OPERACAO_OFFLINE',
 ];
 // Contratos legados preservam exclusivamente os sete recursos originais.
