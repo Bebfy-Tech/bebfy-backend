@@ -520,6 +520,8 @@ model ProdutoEmbalagem {
   criadoEm DateTime @default(now())
   atualizadoEm DateTime @updatedAt
 
+  historico HistoricoEmbalagem[]
+  @@unique([empresaId,produtoId,id])
   @@unique([empresaId,codigoBarras])
   @@index([empresaId,produtoId,ativo])
 }
@@ -1446,4 +1448,19 @@ model RegistroCodigoBarras {
   origem String
   origemId String
   @@id([empresaId,codigoBarras])
+}
+
+model HistoricoEmbalagem {
+  id String @id @default(uuid())
+  empresaId Int
+  produtoId Int
+  embalagemId String
+  embalagem ProdutoEmbalagem @relation(fields:[empresaId,produtoId,embalagemId],references:[empresaId,produtoId,id],onDelete:Cascade,map:"HistoricoEmbalagem_embalagem_fkey")
+  acao String
+  anterior Json?
+  novo Json
+  funcionarioId String?
+  funcionarioNome String?
+  criadoEm DateTime @default(now())
+  @@index([empresaId,produtoId,embalagemId,criadoEm,id],map:"HistoricoEmbalagem_consulta_idx")
 }

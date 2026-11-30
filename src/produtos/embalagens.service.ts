@@ -1,5 +1,5 @@
 import { BadRequestException, ConflictException, Injectable, NotFoundException } from '@nestjs/common';
-import { Prisma } from '@prisma/client';
+import { Prisma, ProdutoEmbalagem } from '@prisma/client';
 import { PrismaService } from '../core/prisma/prisma.service';
 import { EmbalagemDto } from './embalagens.dto';
 
@@ -43,31 +43,68 @@ export class EmbalagensService {
     }
   }
 
-  async criar(empresaId:number,produtoId:number,dto:EmbalagemDto) {
+  private snapshot(e:ProdutoEmbalagem):Prisma.InputJsonObject {
+    return {nome:e.nome,codigoBarras:e.codigoBarras,fatorConversao:e.fatorConversao,precoVenda:e.precoVenda.toFixed(2),
+      ativo:e.ativo,pesoGramas:e.pesoGramas,larguraMm:e.larguraMm,alturaMm:e.alturaMm,comprimentoMm:e.comprimentoMm};
+  }
+
+  private async registrar(tx:Prisma.TransactionClient,novo:ProdutoEmbalagem,anterior:ProdutoEmbalagem|null,funcionarioId?:string){
+    const antes=anterior?this.snapshot(anterior):null;
+    const depois=this.snapshot(novo);
+    if(antes&&JSON.stringify(antes)===JSON.stringify(depois))return;
+    const operador=funcionarioId?await tx.funcionario.findFirst({where:{id:funcionarioId,empresaId:novo.empresaId},select:{id:true,nome:true}}):null;
+    const acao=!anterior?'CADASTRO':anterior.ativo!==novo.ativo?(novo.ativo?'REATIVACAO':'INATIVACAO'):'EDICAO';
+    await tx.historicoEmbalagem.create({data:{empresaId:novo.empresaId,produtoId:novo.produtoId,embalagemId:novo.id,acao,
+      anterior:antes??Prisma.DbNull,novo:depois,funcionarioId:operador?.id,funcionarioNome:operador?.nome}});
+  }
+
+  async historico(empresaId:number,produtoId:number,id:string,pagina:number){
+    if(!Number.isInteger(pagina)||pagina<1||pagina>100000)throw new BadRequestException('Página inválida.');
+    return this.prisma.$transaction(async tx=>{
+      const where={empresaId,produtoId,embalagemId:id};
+      if(!await tx.produtoEmbalagem.findFirst({where:{empresaId,produtoId,id},select:{id:true}}))throw new NotFoundException('Embalagem não encontrada.');
+      const total=await tx.historicoEmbalagem.count({where});
+      const atual=Math.min(pagina,Math.max(1,Math.ceil(total/20)));
+      const itens=await tx.historicoEmbalagem.findMany({where,orderBy:[{criadoEm:'desc'},{id:'desc'}],skip:(atual-1)*20,take:20});
+      return {total,pagina:atual,limite:20,itens};
+    },{isolationLevel:Prisma.TransactionIsolationLevel.RepeatableRead});
+  }
+
+  async criar(empresaId:number,produtoId:number,dto:EmbalagemDto,funcionarioId?:string) {
     return this.transacao(async tx=>{
       const produto=await this.produto(tx,empresaId,produtoId);
       if(!produto.ativo) throw new BadRequestException('Produto inativo.');
       const dados=this.dados(dto);
       await this.verificarCodigo(tx,empresaId,dados.codigoBarras);
-      return tx.produtoEmbalagem.create({data:{empresaId,produtoId,...dados}});
+      const novo=await tx.produtoEmbalagem.create({data:{empresaId,produtoId,...dados}});
+      await this.registrar(tx,novo,null,funcionarioId);
+      return novo;
     });
   }
 
-  async editar(empresaId:number,produtoId:number,id:string,dto:EmbalagemDto) {
+  async editar(empresaId:number,produtoId:number,id:string,dto:EmbalagemDto,funcionarioId?:string) {
     return this.transacao(async tx=>{
       const produto=await this.produto(tx,empresaId,produtoId);
       if(!produto.ativo) throw new BadRequestException('Produto inativo.');
-      const existente=await tx.produtoEmbalagem.findFirst({where:{id,empresaId,produtoId},select:{id:true}});
+      const existente=await tx.produtoEmbalagem.findFirst({where:{id,empresaId,produtoId}});
       if(!existente) throw new NotFoundException('Embalagem não encontrada neste produto.');
       const dados=this.dados(dto);
       await this.verificarCodigo(tx,empresaId,dados.codigoBarras);
-      return tx.produtoEmbalagem.update({where:{id:existente.id},data:dados});
+      const novo=await tx.produtoEmbalagem.update({where:{id:existente.id},data:dados});
+      await this.registrar(tx,novo,existente,funcionarioId);
+      return novo;
     });
   }
 
-  async inativar(empresaId:number,produtoId:number,id:string) {
-    const r=await this.prisma.produtoEmbalagem.updateMany({where:{id,empresaId,produtoId},data:{ativo:false}});
-    if(!r.count)throw new NotFoundException('Embalagem não encontrada neste produto.');
-    return {ok:true};
+  async inativar(empresaId:number,produtoId:number,id:string,funcionarioId?:string) {
+    return this.transacao(async tx=>{
+      const existente=await tx.produtoEmbalagem.findFirst({where:{id,empresaId,produtoId}});
+      if(!existente)throw new NotFoundException('Embalagem não encontrada neste produto.');
+      if(existente.ativo){
+        const novo=await tx.produtoEmbalagem.update({where:{id},data:{ativo:false}});
+        await this.registrar(tx,novo,existente,funcionarioId);
+      }
+      return {ok:true};
+    });
   }
 }

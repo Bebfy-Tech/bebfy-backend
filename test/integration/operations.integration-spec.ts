@@ -92,7 +92,19 @@ describe('API operacional: contratos integrados e segurança por empresa', () =>
     expect(busca.body[0].embalagemEncontrada.id).toBe(emb.body.id);
     const catalogo=await request(server).get('/produtos').set(headers());
     expect(catalogo.body.find((p:any)=>p.id===produtoId).embalagens).toEqual(expect.arrayContaining([expect.objectContaining({id:emb.body.id})]));
-    expect((await request(server).delete('/produtos/'+produtoId+'/embalagens/'+emb.body.id).set(headers())).status).toBe(200);
+    const embUrl='/produtos/'+produtoId+'/embalagens/'+emb.body.id;
+    const alterada={nome:'Caixa QA',codigoBarras:barrasEmbalagem,fatorConversao:24,precoVenda:180,ativo:true};
+    expect((await request(server).put(embUrl).set(headers()).send(alterada)).status).toBe(200);
+    expect((await request(server).put(embUrl).set(headers()).send(alterada)).status).toBe(200);
+    expect((await request(server).delete(embUrl).set(headers())).status).toBe(200);
+    const hist=await request(server).get(embUrl+'/historico').set(headers());
+    expect(hist.status).toBe(200);
+    expect(hist.body.total).toBe(3);
+    expect(hist.body.itens).toEqual(expect.arrayContaining([
+      expect.objectContaining({acao:'CADASTRO',funcionarioId,anterior:null,novo:expect.objectContaining({fatorConversao:12})}),
+      expect.objectContaining({acao:'EDICAO',funcionarioId,anterior:expect.objectContaining({fatorConversao:12,precoVenda:'100.00'}),novo:expect.objectContaining({fatorConversao:24,precoVenda:'180.00'})}),
+      expect.objectContaining({acao:'INATIVACAO',novo:expect.objectContaining({ativo:false})})
+    ]));
     expect((await request(server).get('/produtos/codigo-barras/'+barrasEmbalagem).set(headers())).status).toBe(404);
     const edited = await request(server).patch('/produtos/' + produtoId).set(headers())
       .send({ precoVendaVarejo: 11 });

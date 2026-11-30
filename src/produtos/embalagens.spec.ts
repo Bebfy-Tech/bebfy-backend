@@ -8,7 +8,8 @@ const dados=()=>Object.assign(new EmbalagemDto(),{nome:'Caixa',fatorConversao:24
 function fixture(){
   const tx={
     produto:{findFirst:vi.fn().mockResolvedValue({id:4,ativo:true,estoqueAtual:120,precoCusto:3})},
-    produtoEmbalagem:{create:vi.fn().mockImplementation(async ({data})=>data),findFirst:vi.fn(),findMany:vi.fn().mockResolvedValue([]),updateMany:vi.fn().mockResolvedValue({count:0})}
+    historicoEmbalagem:{create:vi.fn().mockResolvedValue({})},
+    produtoEmbalagem:{create:vi.fn().mockImplementation(async ({data})=>({id:'emb',...data})),findFirst:vi.fn(),findMany:vi.fn().mockResolvedValue([]),updateMany:vi.fn().mockResolvedValue({count:0})}
   };
   const prisma={...tx,$transaction:vi.fn().mockImplementation(fn=>fn(tx))} as unknown as PrismaService;
   return {tx,service:new EmbalagensService(prisma)};
@@ -39,6 +40,7 @@ describe('Embalagens de produtos',()=>{
   it('não inativa embalagem de outro produto ou empresa',async()=>{
     const {tx,service}=fixture();
     await expect(service.inativar(2,4,'outro')).rejects.toThrow('Embalagem não encontrada');
-    expect(tx.produtoEmbalagem.updateMany).toHaveBeenCalledWith({where:{id:'outro',empresaId:2,produtoId:4},data:{ativo:false}});
+    expect(tx.produtoEmbalagem.findFirst).toHaveBeenCalledWith({where:{id:'outro',empresaId:2,produtoId:4}});
+    expect(tx.historicoEmbalagem.create).not.toHaveBeenCalled();
   });
 });
