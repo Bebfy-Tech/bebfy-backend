@@ -135,6 +135,8 @@ model Empresa {
   vendedoresAtacado VendedorAtacado[]
   perfisB2B PerfilClienteB2B[]
 
+  orcamentosAtacado OrcamentoAtacado[]
+  pedidosAtacado PedidoAtacado[]
   @@map("empresas")
 }
 
@@ -511,6 +513,7 @@ model Produto {
   catalogoBebida CatalogoBebida? @relation(fields:[catalogoBebidaId],references:[id],onDelete:Restrict)
   @@unique([empresaId,catalogoBebidaId])
 
+  itensPedidoAtacado ItemPedidoAtacado[]
   @@unique([empresaId, id])
   @@index([unidadeMedidaId])
   @@index([unidadeEmbalagemId])
@@ -1589,6 +1592,7 @@ model Deposito {
  acessos AcessoDeposito[]
  saidas TransferenciaDeposito[] @relation("TransferenciaOrigem")
  entradas TransferenciaDeposito[] @relation("TransferenciaDestino")
+ pedidosAtacado PedidoAtacado[]
  @@unique([empresaId,id])
  @@unique([empresaId,codigo])
  @@index([empresaId,ativo])
@@ -1777,8 +1781,69 @@ model PerfilClienteB2B {
  revisao Int @default(0)
  criadoEm DateTime @default(now())
  atualizadoEm DateTime @updatedAt
+ orcamentos OrcamentoAtacado[]
+ pedidos PedidoAtacado[]
  @@unique([empresaId,id])
  @@unique([empresaId,clienteId])
  @@index([empresaId,vendedorId])
  @@index([empresaId,tabelaId])
+}
+
+model OrcamentoAtacado {
+ id String @id @default(uuid())
+ empresaId Int
+ empresa Empresa @relation(fields:[empresaId],references:[id],onDelete:Restrict)
+ perfilId String
+ perfil PerfilClienteB2B @relation(fields:[empresaId,perfilId],references:[empresaId,id],onDelete:Restrict)
+ status String @default("ABERTO")
+ revisao Int @default(0)
+ validadeAte DateTime
+ itens Json
+ condicoes Json
+ total Decimal @db.Decimal(18,2)
+ observacao String? @db.VarChar(1000)
+ criadoPor String
+ criadoEm DateTime @default(now())
+ atualizadoEm DateTime @updatedAt
+ pedido PedidoAtacado?
+ @@unique([empresaId,id])
+ @@index([empresaId,status,criadoEm])
+}
+model PedidoAtacado {
+ id String @id @default(uuid())
+ empresaId Int
+ empresa Empresa @relation(fields:[empresaId],references:[id],onDelete:Restrict)
+ perfilId String
+ perfil PerfilClienteB2B @relation(fields:[empresaId,perfilId],references:[empresaId,id],onDelete:Restrict)
+ orcamentoId String @unique
+ orcamento OrcamentoAtacado @relation(fields:[empresaId,orcamentoId],references:[empresaId,id],onDelete:Restrict)
+ depositoId String?
+ deposito Deposito? @relation(fields:[empresaId,depositoId],references:[empresaId,id],onDelete:Restrict)
+ status String @default("RASCUNHO")
+ revisao Int @default(0)
+ condicoes Json
+ total Decimal @db.Decimal(18,2)
+ valorPrazo Decimal @default(0) @db.Decimal(18,2)
+ reservaAte DateTime?
+ criadoPor String
+ criadoEm DateTime @default(now())
+ atualizadoEm DateTime @updatedAt
+ itens ItemPedidoAtacado[]
+ @@unique([empresaId,id])
+ @@unique([empresaId,orcamentoId])
+ @@index([empresaId,perfilId,status])
+ @@index([empresaId,status,reservaAte])
+}
+model ItemPedidoAtacado {
+ id String @id @default(uuid())
+ empresaId Int
+ pedidoId String
+ pedido PedidoAtacado @relation(fields:[empresaId,pedidoId],references:[empresaId,id],onDelete:Restrict)
+ produtoId Int
+ produto Produto @relation(fields:[empresaId,produtoId],references:[empresaId,id],onDelete:Restrict)
+ unidades Int
+ snapshot Json
+ total Decimal @db.Decimal(18,2)
+ @@unique([pedidoId,produtoId])
+ @@index([empresaId,produtoId])
 }
