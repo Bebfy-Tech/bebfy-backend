@@ -31,7 +31,7 @@ export class InventariosController {
   }
   @Get() listar(@CurrentTenant() empresaId: number) { return this.service.listar(empresaId); }
   @Get(':id') ficha(@CurrentTenant() empresaId: number, @Param('id', ParseUUIDPipe) id: string) { return this.service.ficha(empresaId, id); }
-  @Post() criar(@CurrentTenant() empresaId: number, @Req() req: any, @Body() body:unknown) { const dto=validar(z.object({depositoId:z.string().min(1).max(80).optional()}).strict(),body??{});return this.service.criar(empresaId, this.ator(req,!!dto.depositoId),dto.depositoId); }
+  @Post() criar(@CurrentTenant() empresaId: number, @Req() req: any, @Body() body:unknown) { const dto=validar(z.object({depositoId:z.string().min(1).max(80).optional(),produtoIds:z.array(inteiro.min(1)).min(1).max(200).optional()}).strict(),body??{});return this.service.criar(empresaId, this.ator(req,!!dto.depositoId),dto.depositoId,dto.produtoIds); }
   @Post(':id/contagens') salvar(@CurrentTenant() empresaId: number, @Param('id', ParseUUIDPipe) id: string, @Body() body: unknown, @Req() req: any) {
     const dto = validar(contagens, body);
     return this.service.salvar(empresaId, id, dto.revisao, dto.itens, this.ator(req));

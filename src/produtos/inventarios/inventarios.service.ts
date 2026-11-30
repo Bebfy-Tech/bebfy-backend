@@ -10,7 +10,7 @@ type LoteConferencia = { loteId: number; numeroLote: string | null; validade: st
 const lerLotes = (v: Prisma.JsonValue | undefined): LoteConferencia[] | null =>
   Array.isArray(v) ? v as unknown as LoteConferencia[] : null;
 const jsonLotes = (v: LoteConferencia[]): Prisma.InputJsonValue => v as unknown as Prisma.InputJsonValue;
-const loteSelect = { id: true, numeroLote: true, dataVencimento: true, quantidade: true } as const;
+const loteSelect = { id: true, numeroLote: true, dataVencimento: true, quantidade: true,avariada:true,quarentena:true } as const;
 const LIMITE = 5000;
 const detalhe = { itens: { orderBy: [{ nome: 'asc' as const }, { produtoId: 'asc' as const }] } };
 
@@ -37,7 +37,7 @@ export class InventariosService {
   listar(empresaId: number) {
     return this.prisma.inventarioEstoque.findMany({
       where: { empresaId }, orderBy: [{ status: 'asc' }, { criadoEm: 'desc' }], take: 50,
-      select: { id: true, depositoId:true, status: true, revisao: true, criadoEm: true, encerradoEm: true, abertoPorId: true, encerradoPorId: true, _count: { select: { itens: true } } },
+      select: { id: true, depositoId:true,rotativo:true, status: true, revisao: true, criadoEm: true, encerradoEm: true, abertoPorId: true, encerradoPorId: true, _count: { select: { itens: true } } },
     });
   }
 
@@ -49,20 +49,21 @@ export class InventariosService {
 
   ficha(empresaId: number, id: string) { return this.buscar(this.prisma, empresaId, id); }
 
-  criar(empresaId: number, funcionarioId: string, depositoId?:string) {
+  criar(empresaId: number, funcionarioId: string, depositoId?:string,produtoIds?:number[]) {
     return this.transacao(async tx => {
       if (await tx.inventarioEstoque.findFirst({ where: { empresaId, status: 'ABERTO',...(depositoId?{OR:[{depositoId},{depositoId:null}]}:{}) }, select: { id: true } }))
         throw new ConflictException('Já existe um inventário aberto nesta empresa.');
       const habilitado = await this.lotesAtivos(tx, empresaId);
       if(!depositoId){const empresa=await tx.empresa.findUniqueOrThrow({where:{id:empresaId},select:{plano:{select:{modulosPadrao:true}},modulosAtivos:{select:{modulo:true,ativo:true}}}});if(resolverModulos(empresa).MULTI_DEPOSITOS)throw new BadRequestException('Selecione o depósito para inventário.');}
       if(depositoId){const empresa=await tx.empresa.findUniqueOrThrow({where:{id:empresaId},select:{plano:{select:{modulosPadrao:true}},modulosAtivos:{select:{modulo:true,ativo:true}}}});if(!resolverModulos(empresa).MULTI_DEPOSITOS)throw new BadRequestException('Módulo de depósitos indisponível.');if(!await tx.deposito.findFirst({where:{empresaId,id:depositoId,ativo:true}}))throw new NotFoundException('Depósito indisponível.');}
-      const produtos = await tx.produto.findMany({ where: { empresaId, ativo: true }, take: LIMITE + 1,
+      if(produtoIds&&(!depositoId||!produtoIds.length||new Set(produtoIds).size!==produtoIds.length||produtoIds.length>200))throw new BadRequestException('Inventário rotativo exige depósito e de 1 a 200 produtos distintos.');
+      const produtos = await tx.produto.findMany({ where: { empresaId, ativo: true,...(produtoIds?{id:{in:produtoIds}}:{}) }, take: LIMITE + 1,
         select: { id: true, nome: true, codigoBarras: true, estoqueAtual: true, atualizadoEm: true, lotes: { where: { empresaId,...(depositoId?{depositoId}:{}) }, select: loteSelect, orderBy: { id: 'asc' } } } });
-      if (!produtos.length || produtos.length > LIMITE)
+      if (!produtos.length || produtos.length > LIMITE || produtoIds&&produtos.length!==produtoIds.length)
         throw new BadRequestException('A contagem completa exige de 1 a 5000 produtos ativos.');
       const saldos=depositoId?await tx.saldoDeposito.findMany({where:{empresaId,depositoId},select:{produtoId:true,quantidade:true}}):[];
       return tx.inventarioEstoque.create({
-        data: { empresaId,...(depositoId?{depositoId}:{}), abertoPorId: funcionarioId, itens: { createMany: { data: produtos.map(p => ({
+        data: { empresaId,...(depositoId?{depositoId}:{}),rotativo:!!produtoIds, abertoPorId: funcionarioId, itens: { createMany: { data: produtos.map(p => ({
           produtoId: p.id, nome: p.nome, codigoBarras: p.codigoBarras, saldoInicial: depositoId?(saldos.find(s=>s.produtoId===p.id)?.quantidade??0):p.estoqueAtual, produtoAtualizadoEm: p.atualizadoEm,
           ...(habilitado || !p.lotes.length ? { lotesConferencia: jsonLotes(p.lotes.map(l => ({
             loteId: l.id, numeroLote: l.numeroLote, validade: l.dataVencimento?.toISOString() ?? null,
@@ -128,7 +129,7 @@ export class InventariosService {
         const depositoId=inv.depositoId;
         if(!depositoId){const empresa=await tx.empresa.findUniqueOrThrow({where:{id:empresaId},select:{plano:{select:{modulosPadrao:true}},modulosAtivos:{select:{modulo:true,ativo:true}}}});if(resolverModulos(empresa).MULTI_DEPOSITOS)throw new ConflictException('Inventário legado: cancele e inicie a conferência por depósito.');}
         if(depositoId){if(!await tx.deposito.findFirst({where:{empresaId,id:depositoId,ativo:true}}))throw new ConflictException('Depósito inativo.');await definirDepositoOperacao(tx,depositoId);}
-        const atuais = await tx.produto.findMany({ where: { empresaId, ativo: true }, select: { id: true, nome: true, estoqueAtual: true, atualizadoEm: true, _count: { select: { lotes: true } }, lotes: { where: { empresaId,...(depositoId?{depositoId}:{}) }, select: loteSelect, orderBy: { id: 'asc' } } } });
+        const atuais = await tx.produto.findMany({ where: { empresaId, ativo: true,...(inv.rotativo?{id:{in:inv.itens.map(i=>i.produtoId)}}:{}) }, select: { id: true, nome: true, estoqueAtual: true, atualizadoEm: true, _count: { select: { lotes: true } }, lotes: { where: { empresaId,...(depositoId?{depositoId}:{}) }, select: loteSelect, orderBy: { id: 'asc' } } } });
         const mapa = new Map(atuais.map(p => [p.id, p]));
         if (atuais.length !== inv.itens.length) throw new ConflictException('O cadastro de produtos mudou. Cancele e inicie nova contagem.');
         const exigeLotes = inv.itens.some(i => (lerLotes(i.lotesConferencia)?.length ?? 0) > 0);
@@ -138,7 +139,7 @@ export class InventariosService {
         for (const i of inv.itens) {
           const p = mapa.get(i.produtoId);
           const saldo=depositoId?await saldoOperacao(tx,empresaId,depositoId,i.produtoId):null;
-          if(saldo&&i.contagem!<saldo.reservada)throw new ConflictException('Contagem inferior à reserva de '+i.nome);
+          if(saldo&&i.contagem!<saldo.reservada+saldo.bloqueado)throw new ConflictException('Contagem inferior à reserva de '+i.nome);
           if (!p || (saldo?saldo.quantidade:p.estoqueAtual) !== i.saldoInicial || p.atualizadoEm.getTime() !== i.produtoAtualizadoEm.getTime())
             throw new ConflictException('Produto alterado durante o inventário: ' + i.nome + '. Cancele e refaça a contagem.');
           const lotes = lerLotes(i.lotesConferencia);

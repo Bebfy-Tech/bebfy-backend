@@ -18,10 +18,17 @@ export function planejarBaixa<T extends {id:number;quantidade:number;dataVencime
  for(const lote of elegiveis){if(restante<=0)break;const quantidade=Math.min(restante,lote.quantidade);baixas.push({lote,quantidade});restante-=quantidade;}
  return baixas;
 }
+export function planejarBaixaLivre<T extends {id:number;quantidade:number;dataVencimento:Date|null;criadoEm:Date;avariada?:number;quarentena?:number}>(lotes:T[],saldo:number,qtd:number,hoje:string,venda:boolean,bloqueado:number){
+ const livres=lotes.map(l=>({...l,quantidade:l.quantidade-(l.avariada??0)-(l.quarentena??0)}));
+ const plano=planejarBaixa(livres,saldo-bloqueado,qtd,hoje,venda);
+ return plano.map(x=>({lote:lotes.find(l=>l.id===x.lote.id)!,quantidade:x.quantidade}));
+}
 export async function baixarLotes(tx:Tx,empresaId:number,produtoId:number,saldo:number,qtd:number,itemVendaId?:string,depositoId?:string){
  const lotes=await tx.loteProduto.findMany({where:{empresaId,produtoId,...(depositoId?{depositoId}:{})}});
  const hoje=new Date(Date.now()-3*3600000).toISOString().slice(0,10);
- const baixas=planejarBaixa(lotes,saldo,qtd,hoje,Boolean(itemVendaId));
+ const pos=depositoId?await tx.saldoDeposito.findUnique({where:{empresaId_depositoId_produtoId:{empresaId,depositoId,produtoId}},select:{avariada:true,quarentena:true}}):null;
+ const bloqueado=(pos?.avariada??0)+(pos?.quarentena??0);
+ const baixas=planejarBaixaLivre(lotes,saldo,qtd,hoje,Boolean(itemVendaId),bloqueado);
  for(const {lote,quantidade} of baixas){
   const res=await tx.loteProduto.updateMany({where:{empresaId,produtoId,id:lote.id,quantidade:lote.quantidade},data:{quantidade:{decrement:quantidade}}});
   if(!res.count)throw new ConflictException('Lote alterado durante a operação. Atualize e tente novamente.');

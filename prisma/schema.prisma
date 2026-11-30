@@ -546,6 +546,8 @@ model LoteProduto {
   itemRecebimentoId String? @unique
   itemRecebimento ItemRecebimentoCompra? @relation(fields:[itemRecebimentoId],references:[id],onDelete:Restrict)
   quantidade     Int
+  avariada Int @default(0)
+  quarentena Int @default(0)
   dataVencimento DateTime?
   criadoEm       DateTime  @default(now())
   vendas ItemVendaLote[]
@@ -1368,6 +1370,7 @@ model InventarioEstoque {
   encerradoEm DateTime?
   atualizadoEm DateTime @updatedAt
   depositoId String?
+  rotativo Boolean @default(false)
   deposito Deposito? @relation(fields:[empresaId,depositoId],references:[empresaId,id],onDelete:Restrict)
   itens ItemInventarioEstoque[]
   @@index([empresaId, criadoEm])
@@ -1583,6 +1586,10 @@ model SaldoDeposito {
  produtoId Int
  quantidade Int @default(0)
  reservada Int @default(0)
+ avariada Int @default(0)
+ quarentena Int @default(0)
+ minimo Int?
+ maximo Int?
  deposito Deposito @relation(fields:[empresaId,depositoId],references:[empresaId,id],onDelete:Cascade)
  produto Produto @relation(fields:[empresaId,produtoId],references:[empresaId,id],onDelete:Cascade)
  @@id([empresaId,depositoId,produtoId])

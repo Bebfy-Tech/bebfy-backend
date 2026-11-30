@@ -22,7 +22,8 @@ export async function definirDepositoOperacao(tx:Tx,depositoId:string){
 }
 export async function saldoOperacao(tx:Tx,empresaId:number,depositoId:string,produtoId:number){
  const saldo=await tx.saldoDeposito.findUnique({where:{empresaId_depositoId_produtoId:{empresaId,depositoId,produtoId}}});
- return {quantidade:saldo?.quantidade??0,reservada:saldo?.reservada??0,disponivel:(saldo?.quantidade??0)-(saldo?.reservada??0)};
+ const bloqueado=(saldo?.avariada??0)+(saldo?.quarentena??0);
+ return {quantidade:saldo?.quantidade??0,reservada:saldo?.reservada??0,bloqueado,disponivel:(saldo?.quantidade??0)-(saldo?.reservada??0)-bloqueado};
 }
 
 // Legacy requests remain compatible only for tenants without multiple warehouses.

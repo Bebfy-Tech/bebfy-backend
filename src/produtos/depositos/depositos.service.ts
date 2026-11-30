@@ -1,7 +1,7 @@
 import {BadRequestException,ConflictException,ForbiddenException,Injectable,NotFoundException} from '@nestjs/common';
 import {Prisma} from '@prisma/client';
 import {PrismaService} from '../../core/prisma/prisma.service';
-import {travarProduto,planejarBaixa} from '../lotes/rastreabilidade';
+import {travarProduto,planejarBaixaLivre} from '../lotes/rastreabilidade';
 import {AcessoDepositoDto,AcaoTransferenciaDto,CriarTransferenciaDto,DepositoDto} from './depositos.dto';
 type Tx=Prisma.TransactionClient;
 export type AtorDeposito={id:string;funcionarioId:string;cargo:string};
@@ -20,7 +20,7 @@ export class DepositosService{
  private async lockDep(tx:Tx,e:number,ids:string[]){for(const id of [...new Set(ids)].sort())await tx.$queryRaw`SELECT "id" FROM "Deposito" WHERE "empresaId"=${e} AND "id"=${id} FOR UPDATE`}
  private async permitir(tx:Tx,e:number,id:string,a:AtorDeposito,p:string){if(gestor(a))return;const acesso=await tx.acessoDeposito.findUnique({where:{empresaId_depositoId_funcionarioId:{empresaId:e,depositoId:id,funcionarioId:a.funcionarioId}}});if(!acesso?.permissoes.includes(p))throw new ForbiddenException('Sem permissão '+p+' neste depósito.')}
  private visiveis(a:AtorDeposito):Prisma.DepositoWhereInput{return gestor(a)?{}:{acessos:{some:{funcionarioId:a.funcionarioId,permissoes:{has:'CONSULTAR'}}}}}
- async listar(e:number,a:AtorDeposito){const ds=await this.db.deposito.findMany({where:{empresaId:e,...this.visiveis(a)},orderBy:[{principal:'desc'},{nome:'asc'}],include:{_count:{select:{saldos:true}}}});const sums=await this.db.saldoDeposito.groupBy({by:['depositoId'],where:{empresaId:e,depositoId:{in:ds.map(d=>d.id)}},_sum:{quantidade:true,reservada:true}});return ds.map(d=>({...d,quantidade:sums.find(s=>s.depositoId===d.id)?._sum.quantidade??0,reservada:sums.find(s=>s.depositoId===d.id)?._sum.reservada??0}))}
+ async listar(e:number,a:AtorDeposito){const ds=await this.db.deposito.findMany({where:{empresaId:e,...this.visiveis(a)},orderBy:[{principal:'desc'},{nome:'asc'}],include:{_count:{select:{saldos:true}}}});const sums=await this.db.saldoDeposito.groupBy({by:['depositoId'],where:{empresaId:e,depositoId:{in:ds.map(d=>d.id)}},_sum:{quantidade:true,reservada:true,avariada:true,quarentena:true}});return ds.map(d=>({...d,quantidade:sums.find(s=>s.depositoId===d.id)?._sum.quantidade??0,reservada:sums.find(s=>s.depositoId===d.id)?._sum.reservada??0,avariada:sums.find(s=>s.depositoId===d.id)?._sum.avariada??0,quarentena:sums.find(s=>s.depositoId===d.id)?._sum.quarentena??0}))}
  async salvar(e:number,a:AtorDeposito,d:DepositoDto,id?:string){this.gerenciar(a);return this.tx(async tx=>{
   if(!d.nome.trim())throw new BadRequestException('Informe o nome.');
   let old=null;if(id){await this.lockDep(tx,e,[id]);old=await this.dep(tx,e,id,false);if(!d.ativo&&(old.principal||await tx.caixa.count({where:{empresaId:e,depositoId:id,status:'ABERTO'}})||await tx.inventarioEstoque.count({where:{empresaId:e,depositoId:id,status:'ABERTO'}})||await tx.saldoDeposito.count({where:{empresaId:e,depositoId:id,quantidade:{gt:0}}})||await tx.transferenciaDeposito.count({where:{empresaId:e,status:{notIn:['RECEBIDA','CANCELADA']},OR:[{origemId:id},{destinoId:id}]}})))throw new ConflictException('Depósito principal, com estoque ou transferências abertas não pode ser inativado.')}
@@ -34,9 +34,9 @@ export class DepositosService{
   const page=pag(pagina),term=(q??'').trim().slice(0,120);
   if(id){await this.dep(this.db,e,id,false);await this.permitir(this.db,e,id,a,'CONSULTAR')}
   const where:Prisma.SaldoDepositoWhereInput={empresaId:e,...(id?{depositoId:id}:{}),deposito:this.visiveis(a),...(term?{produto:{OR:[{nome:{contains:term,mode:'insensitive'}},{codigoBarras:term}]}}:{})};
-  const [total,rows]=await this.db.$transaction([this.db.saldoDeposito.count({where}),this.db.saldoDeposito.findMany({where,include:{produto:{select:{id:true,nome:true,codigoBarras:true,precoCusto:true}},deposito:{select:{id:true,nome:true,codigo:true}}},orderBy:[{produtoId:'asc'},{depositoId:'asc'}],skip:(page-1)*50,take:50})]);
+  const [total,rows]=await this.db.$transaction([this.db.saldoDeposito.count({where}),this.db.saldoDeposito.findMany({where,include:{produto:{select:{id:true,nome:true,codigoBarras:true,precoCusto:true,estoqueMinimo:true}},deposito:{select:{id:true,nome:true,codigo:true}}},orderBy:[{produtoId:'asc'},{depositoId:'asc'}],skip:(page-1)*50,take:50})]);
   const custos=gestor(a)?null:await this.db.acessoDeposito.findMany({where:{empresaId:e,funcionarioId:a.funcionarioId,permissoes:{has:'CUSTO'}},select:{depositoId:true}});
-  return {total,pagina:page,limite:50,itens:rows.map(x=>({...x,disponivel:x.quantidade-x.reservada,produto:{id:x.produto.id,nome:x.produto.nome,codigoBarras:x.produto.codigoBarras,...(!custos||custos.some(c=>c.depositoId===x.depositoId)?{precoCusto:x.produto.precoCusto}: {})}}))};
+  return {total,pagina:page,limite:50,itens:rows.map(x=>({...x,disponivel:x.quantidade-x.reservada-x.avariada-x.quarentena,produto:{id:x.produto.id,nome:x.produto.nome,codigoBarras:x.produto.codigoBarras,estoqueMinimo:x.produto.estoqueMinimo,...(!custos||custos.some(c=>c.depositoId===x.depositoId)?{precoCusto:x.produto.precoCusto}: {})}}))};
  }
  async posicaoAjuste(e:number,a:AtorDeposito,id:string,produtoId:number){
   if(!Number.isInteger(produtoId)||produtoId<1)throw new BadRequestException('Produto inválido.');
@@ -45,9 +45,10 @@ export class DepositosService{
    const produto=await tx.produto.findFirst({where:{empresaId:e,id:produtoId,ativo:true},select:{id:true}});
    if(!produto)throw new NotFoundException('Produto indisponível.');
    const saldo=await tx.saldoDeposito.findUnique({where:key(e,id,produtoId)});
-   const lotes=await tx.loteProduto.findMany({where:{empresaId:e,depositoId:id,produtoId},select:{id:true,numeroLote:true,quantidade:true,dataVencimento:true},orderBy:{id:'asc'}});
+   const lotes=await tx.loteProduto.findMany({where:{empresaId:e,depositoId:id,produtoId},select:{id:true,numeroLote:true,quantidade:true,avariada:true,quarentena:true,dataVencimento:true},orderBy:{id:'asc'}});
    const quantidade=saldo?.quantidade??0,reservada=saldo?.reservada??0;
-   return {depositoId:id,produtoId,quantidade,reservada,disponivel:quantidade-reservada,lotes};
+   const avariada=saldo?.avariada??0,quarentena=saldo?.quarentena??0;
+   return {depositoId:id,produtoId,quantidade,reservada,avariada,quarentena,minimo:saldo?.minimo??null,maximo:saldo?.maximo??null,disponivel:quantidade-reservada-avariada-quarentena,lotes};
   },{isolationLevel:Prisma.TransactionIsolationLevel.RepeatableRead});
  }
  async posicaoVenda(e:number,a:AtorDeposito,caixaId:string){
@@ -56,11 +57,11 @@ export class DepositosService{
   const id=caixa.depositoId;const d=await this.dep(this.db,e,id);if(!d.permiteVenda)throw new ForbiddenException('Depósito indisponível para vendas.');await this.permitir(this.db,e,id,a,'VENDER');
   const hoje=new Date(new Date(Date.now()-3*3600000).toISOString().slice(0,10)+'T00:00:00.000Z');
   const [saldos,vencidos]=await this.db.$transaction([
-   this.db.saldoDeposito.findMany({where:{empresaId:e,depositoId:id},select:{produtoId:true,quantidade:true,reservada:true}}),
-   this.db.$queryRaw<{produtoId:number;quantidade:bigint}[]>`SELECT "produtoId",SUM("quantidade") AS quantidade FROM "LoteProduto" WHERE "empresaId"=${e} AND "depositoId"=${id} AND "dataVencimento"<${hoje} GROUP BY "produtoId"`
+   this.db.saldoDeposito.findMany({where:{empresaId:e,depositoId:id},select:{produtoId:true,quantidade:true,reservada:true,avariada:true,quarentena:true}}),
+   this.db.$queryRaw<{produtoId:number;quantidade:bigint}[]>`SELECT "produtoId",SUM("quantidade"-"avariada"-"quarentena") AS quantidade FROM "LoteProduto" WHERE "empresaId"=${e} AND "depositoId"=${id} AND "dataVencimento"<${hoje} GROUP BY "produtoId"`
   ],{isolationLevel:Prisma.TransactionIsolationLevel.RepeatableRead});
   const mapa=new Map<number,number>(vencidos.map(l=>[l.produtoId,Number(l.quantidade)]));
-  return {depositoId:id,nome:d.nome,saldos:saldos.map(x=>({produtoId:x.produtoId,disponivel:Math.max(0,Math.min(x.quantidade-x.reservada,x.quantidade-(mapa.get(x.produtoId)??0)))}))};
+  return {depositoId:id,nome:d.nome,saldos:saldos.map(x=>({produtoId:x.produtoId,disponivel:Math.max(0,Math.min(x.quantidade-x.reservada,x.quantidade-(mapa.get(x.produtoId)??0))-x.avariada-x.quarentena)}))};
  }
  async resumo(e:number,a:AtorDeposito){
   const ds=await this.listar(e,a),ids=ds.map(d=>d.id);
@@ -68,8 +69,8 @@ export class DepositosService{
   const transito=await this.db.itemTransferenciaDeposito.aggregate({where:{empresaId:e,transferencia:{status:{in:['EM_TRANSITO','PARCIAL']},...this.filtroTransfer(a)}},_sum:{quantidade:true,recebida:true}});
   const custos=gestor(a)?ids:(await this.db.acessoDeposito.findMany({where:{empresaId:e,depositoId:{in:ids},funcionarioId:a.funcionarioId,permissoes:{has:'CUSTO'}},select:{depositoId:true}})).map(x=>x.depositoId);
   const valores=custos.length?await this.db.$queryRaw<{depositoId:string;valor:Prisma.Decimal}[]>`SELECT s."depositoId",COALESCE(SUM(s."quantidade"*p."precoCusto"),0) AS valor FROM "SaldoDeposito" s JOIN "Produto" p ON p."empresaId"=s."empresaId" AND p."id"=s."produtoId" WHERE s."empresaId"=${e} AND s."depositoId" IN (${Prisma.join(custos)}) GROUP BY s."depositoId"`:[];
-  const fisico=ds.reduce((n,d)=>n+d.quantidade,0),reservado=ds.reduce((n,d)=>n+d.reservada,0);
-  return {depositosAtivos:ds.filter(d=>d.ativo).length,fisico,reservado,disponivel:fisico-reservado,emTransito:(transito._sum.quantidade??0)-(transito._sum.recebida??0),pendentes,valorEstoque:gestor(a)||custos.length===ids.length?valores.reduce((n,v)=>n.plus(v.valor),new Prisma.Decimal(0)):null,depositos:ds.map(d=>({...d,valor: custos.includes(d.id)?valores.find(v=>v.depositoId===d.id)?.valor??'0':null}))};
+  const fisico=ds.reduce((n,d)=>n+d.quantidade,0),reservado=ds.reduce((n,d)=>n+d.reservada,0),avariado=ds.reduce((n,d)=>n+d.avariada,0),quarentena=ds.reduce((n,d)=>n+d.quarentena,0);
+  return {depositosAtivos:ds.filter(d=>d.ativo).length,fisico,reservado,avariado,quarentena,disponivel:fisico-reservado-avariado-quarentena,emTransito:(transito._sum.quantidade??0)-(transito._sum.recebida??0),pendentes,valorEstoque:gestor(a)||custos.length===ids.length?valores.reduce((n,v)=>n.plus(v.valor),new Prisma.Decimal(0)):null,depositos:ds.map(d=>({...d,valor: custos.includes(d.id)?valores.find(v=>v.depositoId===d.id)?.valor??'0':null}))};
  }
  private filtroTransfer(a:AtorDeposito):Prisma.TransferenciaDepositoWhereInput{return gestor(a)?{}:{OR:[{origem:this.visiveis(a)},{destino:this.visiveis(a)}]}}
  async transferencias(e:number,a:AtorDeposito,p?:string){const page=pag(p),where={empresaId:e,...this.filtroTransfer(a)};const [total,itens]=await this.db.$transaction([this.db.transferenciaDeposito.count({where}),this.db.transferenciaDeposito.findMany({where,include,orderBy:[{criadoEm:'desc'},{id:'desc'}],skip:(page-1)*20,take:20})]);return {total,pagina:page,limite:20,itens}}
@@ -85,9 +86,10 @@ export class DepositosService{
   await tx.eventoTransferenciaDeposito.create({data:{empresaId:e,transferenciaId:t.id,funcionarioId:a.funcionarioId,acao:'SOLICITADA',detalhes:json(d.itens)}});return t;
  })}
  private async saldoLivre(tx:Tx,e:number,p:number,id:string,quantidade:number,reservada:number,solicitada:number){
-  if(quantidade-reservada<solicitada)throw new ConflictException('Saldo disponível insuficiente na origem.');
+  const estado=await tx.saldoDeposito.findUnique({where:key(e,id,p)});const bloqueado=(estado?.avariada??0)+(estado?.quarentena??0);
+  if(quantidade-reservada-bloqueado<solicitada)throw new ConflictException('Saldo disponível insuficiente na origem.');
   const lotes=await tx.loteProduto.findMany({where:{empresaId:e,produtoId:p,depositoId:id}});
-  return planejarBaixa(lotes,quantidade,solicitada,new Date().toISOString().slice(0,10),false);
+  return planejarBaixaLivre(lotes,quantidade,solicitada,new Date().toISOString().slice(0,10),false,bloqueado);
  }
  async acao(e:number,a:AtorDeposito,id:string,d:AcaoTransferenciaDto){return this.tx(async tx=>{
   await tx.$queryRaw`SELECT "id" FROM "TransferenciaDeposito" WHERE "empresaId"=${e} AND "id"=${id} FOR UPDATE`;
