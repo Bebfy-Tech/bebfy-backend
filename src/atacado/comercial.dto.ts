@@ -1,0 +1,16 @@
+import {z} from 'zod';
+export const id=z.string().trim().min(1).max(80);
+export const revisao=z.number().int().min(0).max(2147483646);
+export const moeda=z.number().min(0).max(999999999).refine(n=>Math.abs(n*100-Math.round(n*100))<0.0001);
+const texto=(n:number)=>z.string().trim().max(n).nullable();
+const dia=z.string().regex(/^\d{4}-\d{2}-\d{2}$/).nullable();
+export const tabelaDto=z.object({nome:z.string().trim().min(2).max(120),descricao:texto(500),ativo:z.boolean(),vigenciaInicio:dia,vigenciaFim:dia}).strict();
+export const faixaDto=z.object({revisao,produtoId:z.number().int().min(1).max(2147483647),faixas:z.array(z.object({minimoUnidades:z.number().int().min(1).max(1000000000),precoUnitario:moeda.refine(n=>n>0)}).strict()).max(100)}).strict();
+export const vendedorDto=z.object({funcionarioId:id,ativo:z.boolean(),comissaoPercentual:moeda.refine(n=>n<=100),territorio:texto(160)}).strict();
+export const perfilDto=z.object({clienteId:id,tabelaId:id.nullable(),vendedorId:id.nullable(),ativo:z.boolean(),segmento:texto(120),contatoCompras:texto(120),emailCompras:z.string().trim().email().max(254).nullable(),prazoDias:z.number().int().min(0).max(365),pedidoMinimo:moeda,enderecoEntrega:texto(500),observacao:texto(1000)}).strict();
+export const simularDto=z.object({tabelaId:id,produtoId:z.number().int().min(1).max(2147483647),embalagemId:id.nullable(),quantidade:z.number().int().min(1).max(1000000000)}).strict();
+export type TabelaDto=z.infer<typeof tabelaDto>;
+export type FaixaDto=z.infer<typeof faixaDto>;
+export type VendedorDto=z.infer<typeof vendedorDto>;
+export type PerfilDto=z.infer<typeof perfilDto>;
+export type SimularDto=z.infer<typeof simularDto>;
