@@ -38,6 +38,18 @@ export class DepositosService{
   const custos=gestor(a)?null:await this.db.acessoDeposito.findMany({where:{empresaId:e,funcionarioId:a.funcionarioId,permissoes:{has:'CUSTO'}},select:{depositoId:true}});
   return {total,pagina:page,limite:50,itens:rows.map(x=>({...x,disponivel:x.quantidade-x.reservada,produto:{id:x.produto.id,nome:x.produto.nome,codigoBarras:x.produto.codigoBarras,...(!custos||custos.some(c=>c.depositoId===x.depositoId)?{precoCusto:x.produto.precoCusto}: {})}}))};
  }
+ async posicaoAjuste(e:number,a:AtorDeposito,id:string,produtoId:number){
+  if(!Number.isInteger(produtoId)||produtoId<1)throw new BadRequestException('Produto inválido.');
+  await this.dep(this.db,e,id);await this.permitir(this.db,e,id,a,'AJUSTAR');
+  return this.db.$transaction(async tx=>{
+   const produto=await tx.produto.findFirst({where:{empresaId:e,id:produtoId,ativo:true},select:{id:true}});
+   if(!produto)throw new NotFoundException('Produto indisponível.');
+   const saldo=await tx.saldoDeposito.findUnique({where:key(e,id,produtoId)});
+   const lotes=await tx.loteProduto.findMany({where:{empresaId:e,depositoId:id,produtoId},select:{id:true,numeroLote:true,quantidade:true,dataVencimento:true},orderBy:{id:'asc'}});
+   const quantidade=saldo?.quantidade??0,reservada=saldo?.reservada??0;
+   return {depositoId:id,produtoId,quantidade,reservada,disponivel:quantidade-reservada,lotes};
+  },{isolationLevel:Prisma.TransactionIsolationLevel.RepeatableRead});
+ }
  async posicaoVenda(e:number,a:AtorDeposito,caixaId:string){
   const caixa=await this.db.caixa.findFirst({where:{empresaId:e,id:caixaId,operadorId:a.funcionarioId,status:'ABERTO'},select:{depositoId:true}});
   if(!caixa?.depositoId)throw new NotFoundException('Caixa aberto não encontrado.');
