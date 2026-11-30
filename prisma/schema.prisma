@@ -1091,6 +1091,7 @@ model ContaReceber {
   totalParcelas Int?
   chaveLancamento String? @unique
   baixas BaixaFinanceira[]
+  @@index([empresaId,clienteId,status,dataVencimento])
   @@index([empresaId,status,dataVencimento])
  categoriaCadastroId String?
  categoriaCadastro CadastroFinanceiro? @relation("CategoriaReceber",fields:[categoriaCadastroId],references:[id],onDelete:Restrict)
@@ -1712,6 +1713,8 @@ model TabelaPrecoAtacado {
  ativo Boolean @default(true)
  vigenciaInicio DateTime?
  vigenciaFim DateTime?
+ margemMinima Decimal? @db.Decimal(5,2)
+ descontoMaximo Decimal @default(0) @db.Decimal(5,2)
  revisao Int @default(0)
  criadoEm DateTime @default(now())
  atualizadoEm DateTime @updatedAt
@@ -1768,6 +1771,9 @@ model PerfilClienteB2B {
  pedidoMinimo Decimal @default(0) @db.Decimal(18,2)
  enderecoEntrega String? @db.VarChar(500)
  observacao String? @db.VarChar(1000)
+ creditoBloqueado Boolean @default(false)
+ bloquearVencidos Boolean @default(true)
+ motivoCredito String? @db.VarChar(500)
  revisao Int @default(0)
  criadoEm DateTime @default(now())
  atualizadoEm DateTime @updatedAt
