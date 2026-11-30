@@ -45,9 +45,9 @@ export class DepositosService{
   const hoje=new Date(new Date(Date.now()-3*3600000).toISOString().slice(0,10)+'T00:00:00.000Z');
   const [saldos,vencidos]=await this.db.$transaction([
    this.db.saldoDeposito.findMany({where:{empresaId:e,depositoId:id},select:{produtoId:true,quantidade:true,reservada:true}}),
-   this.db.loteProduto.groupBy({by:['produtoId'],where:{empresaId:e,depositoId:id,dataVencimento:{lt:hoje}},_sum:{quantidade:true}})
+   this.db.$queryRaw<{produtoId:number;quantidade:bigint}[]>`SELECT "produtoId",SUM("quantidade") AS quantidade FROM "LoteProduto" WHERE "empresaId"=${e} AND "depositoId"=${id} AND "dataVencimento"<${hoje} GROUP BY "produtoId"`
   ],{isolationLevel:Prisma.TransactionIsolationLevel.RepeatableRead});
-  const mapa=new Map(vencidos.map(l=>[l.produtoId,l._sum.quantidade??0]));
+  const mapa=new Map<number,number>(vencidos.map(l=>[l.produtoId,Number(l.quantidade)]));
   return {depositoId:id,nome:d.nome,saldos:saldos.map(x=>({produtoId:x.produtoId,disponivel:Math.max(0,Math.min(x.quantidade-x.reservada,x.quantidade-(mapa.get(x.produtoId)??0)))}))};
  }
  async resumo(e:number,a:AtorDeposito){
