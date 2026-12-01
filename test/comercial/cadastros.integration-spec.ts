@@ -137,6 +137,7 @@ describe('Comercial atacado: API real e isolamento',()=>{
   await db.acessoDeposito.create({data:{empresaId:a.e.id,depositoId,funcionarioId:a.operador.id,permissoes:['CONSULTAR','AJUSTAR']}});
   const ficha=async()=>{const f=ok(await get(rota),200).itens.find((p:any)=>p.id===id);expect(f).toBeTruthy();return f};
   let f=await ficha();expect(f.faseOperacional).toBe('AGUARDANDO');
+  expect((await get(rota+'/'+id+'/expedicao')).status).toBe(409);
   expect(ok(await get(rota,a.op),200).itens.some((p:any)=>p.id===id)).toBe(true);
   const acao=(acao:string,revisao:number,h=a.h,extra:object={})=>post(rota+'/'+id+'/acao',{acao,revisao,...extra},h);
   expect((await acao('INICIAR',f.revisao,b.h)).status).toBe(404);
@@ -161,6 +162,15 @@ describe('Comercial atacado: API real e isolamento',()=>{
   f=await ficha();ok(await acao('FINALIZAR_CONFERENCIA',f.revisao,a.op));
   f=await ficha();expect(f.faseOperacional).toBe('CONFERIDO');expect(f.conferenteId).toBe(a.operador.id);
   expect((await saldo()).reservada).toBe(60);expect((await saldo()).quantidade).toBe(100);
+  const loteValido=await db.loteProduto.create({data:{empresaId:a.e.id,produtoId:p.id,depositoId,quantidade:30,numeroLote:'FEFO-QA',dataVencimento:new Date(Date.now()+864000000)}});
+  const previa=ok(await get(rota+'/'+id+'/expedicao'),200);
+  expect(previa.natureza).toBe('SUGESTAO_SEM_BAIXA');
+  expect(previa.revisao).toBe(f.revisao);
+  expect(previa.itens[0].lotesSugeridos).toEqual([expect.objectContaining({loteId:loteValido.id,quantidade:30,numeroLote:'FEFO-QA'})]);
+  expect(previa.itens[0].semLote).toBe(30);
+  expect((await get(rota+'/'+id+'/expedicao',b.h)).status).toBe(404);
+  expect((await saldo()).reservada).toBe(60);expect((await saldo()).quantidade).toBe(100);
+  expect((await db.loteProduto.findUniqueOrThrow({where:{id:loteValido.id}})).quantidade).toBe(30);
   expect((await acao('REABRIR',f.revisao,a.op,{motivo:'Retorno QA'})).status).toBe(400);
   ok(await acao('DEVOLVER_SEPARACAO',f.revisao,a.h,{motivo:'Divergência QA'}));
   f=await ficha();expect(f.faseOperacional).toBe('SEPARACAO');expect(f.itens[0].conferidas).toBe(0);
