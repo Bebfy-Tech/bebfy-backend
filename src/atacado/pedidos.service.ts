@@ -4,6 +4,9 @@ import {PrismaService} from '../core/prisma/prisma.service';
 import {ComercialService} from './comercial.service';
 import {consultarModulos} from '../common/modulos/plano-modulos';
 import {dataComercial,diaComercial} from './precos-regras';
+import {escolherDeposito} from '../produtos/depositos/operacao-deposito';
+import {travarProduto} from '../produtos/lotes/rastreabilidade';
+import {lockEmpresaDepositos} from '../saas/depositos-entitlement';
 import type {OrcamentoDto} from './pedidos.dto';
 type Tx=Prisma.TransactionClient;
 const json=(x:unknown):Prisma.InputJsonValue=>JSON.parse(JSON.stringify(x));
@@ -54,5 +57,65 @@ export class PedidosService{
  })}
  async fichaPedido(tx:Tx,e:number,id:string){const p=await tx.pedidoAtacado.findFirst({where:{empresaId:e,id},include:{itens:{orderBy:{produtoId:'asc'}}}});if(!p)throw new NotFoundException('Pedido não encontrado.');return p}
  async listarPedidos(e:number,pagina:number){const where={empresaId:e};const [total,itens]=await this.db.$transaction([this.db.pedidoAtacado.count({where}),this.db.pedidoAtacado.findMany({where,orderBy:[{criadoEm:'desc'},{id:'desc'}],skip:(pagina-1)*20,take:20,include:{_count:{select:{itens:true}}}})]);return {total,pagina,limite:20,itens}}
+ async aprovar(e:number,a:string,id:string,d:{revisao:number;depositoId:string;horas:number}){
+  return this.comercial.serial(async tx=>{
+   await lockEmpresaDepositos(tx,e);
+   const m=await this.permitido(tx,e);
+   // Until legacy inventory flows account for reservations, require the warehouse module.
+   if(!m.MULTI_DEPOSITOS)throw new ForbiddenException('Ative a gestão de depósitos para reservar mercadorias.');
+   const p=await this.fichaPedido(tx,e,id);
+   if(p.status!=='RASCUNHO'||p.revisao!==d.revisao)throw new ConflictException('Pedido alterado ou já processado.');
+   const perfil=await this.perfil(tx,e,p.perfilId);
+   const c=p.condicoes as {perfilRevisao:number;tabelaId:string;tabelaRevisao:number;pagamento:string;vendedorId:string|null;comissaoPercentual:string};
+   const o=await this.fichaOrcamento(tx,e,p.orcamentoId);
+   if(o.validadeAte<diaComercial()||perfil.revisao!==c.perfilRevisao||perfil.tabelaId!==c.tabelaId||perfil.vendedorId!==c.vendedorId||!(perfil.vendedor?.comissaoPercentual??new Prisma.Decimal(0)).eq(c.comissaoPercentual))throw new ConflictException('Condições negociadas alteradas ou vencidas. Gere novo orçamento.');
+   const tabela=await this.comercial.tabela(tx,e,c.tabelaId);
+   if(tabela.revisao!==c.tabelaRevisao)throw new ConflictException('Tabela alterada. Gere novo orçamento.');
+   const dep=await escolherDeposito(tx,e,a,'VENDER',d.depositoId);
+   await tx.$queryRaw`SELECT "id" FROM "Deposito" WHERE "empresaId"=${e} AND "id"=${dep.id} FOR UPDATE`;
+   if(p.valorPrazo.gt(0)){
+    if(!m.CREDITO_B2B)throw new ForbiddenException('Crédito B2B indisponível.');
+    // Serialize approvals for the same customer; legacy credit integration must precede activation.
+    await tx.cliente.update({where:{id:perfil.clienteId},data:{saldoDevedor:{increment:0}}});
+    const credito=await this.comercial.creditoTx(tx,e,perfil.id,p.valorPrazo);
+    if(!credito.aprovavel)throw new BadRequestException(credito.motivos.join(' '));
+   }
+   for(const i of p.itens){
+    await travarProduto(tx,e,i.produtoId);
+    const snap=i.snapshot as unknown as ItemSnapshot;
+    const atual=await this.comercial.calcular(tx,e,{tabelaId:tabela.id,produtoId:i.produtoId,embalagemId:snap.embalagemId,quantidade:snap.quantidade,descontoPercentual:Number(snap.descontoPercentual)});
+    if(atual.unidades!==i.unidades||!atual.total.eq(i.total))throw new ConflictException('Preço ou embalagem alterados.');
+    const where={empresaId:e,depositoId:dep.id,produtoId:i.produtoId};
+    const saldo=await tx.saldoDeposito.findFirst({where});
+    const vencidos=await tx.loteProduto.findMany({where:{...where,dataVencimento:{lt:diaComercial()},quantidade:{gt:0}},select:{quantidade:true,avariada:true,quarentena:true}});
+    const vencido=vencidos.reduce((n,l)=>n+Math.max(0,l.quantidade-l.avariada-l.quarentena),0);
+    // Conservative: do not allocate expired, damaged, quarantined or already reserved stock.
+    if(!saldo||saldo.quantidade-saldo.reservada-saldo.avariada-saldo.quarentena-vencido<i.unidades)throw new ConflictException('Estoque livre insuficiente para '+snap.produtoNome+'.');
+    const upd=await tx.saldoDeposito.updateMany({where:{...where,quantidade:saldo.quantidade,reservada:saldo.reservada,avariada:saldo.avariada,quarentena:saldo.quarentena},data:{reservada:{increment:i.unidades}}});
+    if(upd.count!==1)throw new ConflictException('Saldo alterado. Atualize o pedido.');
+   }
+   const reservaAte=new Date(Date.now()+d.horas*3600000);
+   const atual=await tx.pedidoAtacado.update({where:{id},data:{status:'RESERVADO',depositoId:dep.id,reservaAte,revisao:{increment:1}},include:{itens:true}});
+   await this.comercial.audit(tx,e,a,'PedidoAtacado',id,'APROVAR_RESERVAR',{depositoId:dep.id,reservaAte,itens:p.itens.map(i=>({produtoId:i.produtoId,unidades:i.unidades}))});
+   return atual;
+  });
+ }
+ async liberar(e:number,a:string,id:string,rev:number,motivo:string,expirar=false){
+  return this.comercial.serial(async tx=>{
+   await lockEmpresaDepositos(tx,e);
+   const p=await this.fichaPedido(tx,e,id);
+   if(p.status!=='RESERVADO'||p.revisao!==rev||!p.depositoId)throw new ConflictException('Reserva indisponível ou alterada.');
+   if(expirar&&(!p.reservaAte||p.reservaAte>new Date()))throw new ConflictException('Reserva ainda não venceu.');
+   await tx.$queryRaw`SELECT "id" FROM "Deposito" WHERE "empresaId"=${e} AND "id"=${p.depositoId} FOR UPDATE`;
+   for(const i of p.itens){
+    await travarProduto(tx,e,i.produtoId);
+    const r=await tx.saldoDeposito.updateMany({where:{empresaId:e,depositoId:p.depositoId,produtoId:i.produtoId,reservada:{gte:i.unidades}},data:{reservada:{decrement:i.unidades}}});
+    if(r.count!==1)throw new ConflictException('Saldo reservado inconsistente. Necessária reconciliação.');
+   }
+   const atual=await tx.pedidoAtacado.update({where:{id},data:{status:expirar?'EXPIRADO':'CANCELADO',revisao:{increment:1}}});
+   await this.comercial.audit(tx,e,a,'PedidoAtacado',id,expirar?'EXPIRAR_RESERVA':'CANCELAR_RESERVA',{motivo,depositoId:p.depositoId});
+   return atual;
+  });
+ }
  async cancelarRascunho(e:number,a:string,id:string,rev:number,motivo:string){return this.comercial.serial(async tx=>{await this.permitido(tx,e);const p=await this.fichaPedido(tx,e,id);if(p.status!=='RASCUNHO'||p.revisao!==rev)throw new ConflictException('Pedido não está em rascunho ou foi alterado.');const novo=await tx.pedidoAtacado.update({where:{id},data:{status:'CANCELADO',revisao:{increment:1}}});await this.comercial.audit(tx,e,a,'PedidoAtacado',id,'CANCELAR_PEDIDO',{motivo});return novo})}
 }
