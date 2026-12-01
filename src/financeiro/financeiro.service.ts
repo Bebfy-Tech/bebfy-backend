@@ -67,7 +67,10 @@ export class FinanceiroService {
   return this.prisma.$transaction(async tx=>{
    const c=await this.conta(tx,empresaId,tipo,id);
    if(c.status!=='PENDENTE')throw new BadRequestException('Conta não pendente.');
-   if(status==='CANCELADO'){if(!c.valorBaixado.isZero())throw new BadRequestException('Estorne as baixas antes de cancelar.');await this.atualizar(tx,empresaId,tipo,c,dec(0),'CANCELADO');return this.conta(tx,empresaId,tipo,id);}
+   if(status==='CANCELADO'){if(tipo==='receber'&&c.chaveLancamento?.startsWith('ATACADO:')){
+    await tx.$queryRaw`SELECT "id" FROM "ContaReceber" WHERE "id"=${id} AND "empresaId"=${empresaId} FOR UPDATE`;
+    if(await tx.pedidoAtacado.findFirst({where:{empresaId,id:c.chaveLancamento.slice(8),status:'EXPEDIDO'}}))throw new ConflictException('Título vinculado a pedido expedido. Utilize a devolução comercial.');
+   }if(!c.valorBaixado.isZero())throw new BadRequestException('Estorne as baixas antes de cancelar.');await this.atualizar(tx,empresaId,tipo,c,dec(0),'CANCELADO');return this.conta(tx,empresaId,tipo,id);}
    return this.registrarBaixa(tx,empresaId,tipo,id,{principal:Number(c.valor.minus(c.valorBaixado)),forma:'NAO_INFORMADO'},operadorId);
   });
  }
