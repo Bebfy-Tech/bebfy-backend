@@ -5,5 +5,7 @@ import {ComercialService} from './comercial.service';
 import {PedidosController} from './pedidos.controller';
 import {PedidosService} from './pedidos.service';
 import {ReservasExpiracaoService} from './reservas-expiracao.service';
-@Module({imports:[PrismaModule],controllers:[ComercialController,PedidosController],providers:[ComercialService,PedidosService,ReservasExpiracaoService],exports:[ComercialService]})
+import {OperacaoAtacadoController} from './operacao.controller';
+import {OperacaoAtacadoService} from './operacao.service';
+@Module({imports:[PrismaModule],controllers:[ComercialController,PedidosController,OperacaoAtacadoController],providers:[ComercialService,PedidosService,ReservasExpiracaoService,OperacaoAtacadoService],exports:[ComercialService]})
 export class ComercialModule {}

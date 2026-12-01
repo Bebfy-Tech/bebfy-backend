@@ -1,0 +1,19 @@
+import {BadRequestException,Body,Controller,ForbiddenException,Get,Param,Post,Query,Req,UseGuards} from '@nestjs/common';
+import {z} from 'zod';
+import {JwtAuthGuard} from '../core/auth/jwt-auth.guard';
+import {TenantGuard} from '../common/guards/tenant.guard';
+import {ExigirModulo,ModuloAtivoGuard} from '../common/guards/modulo-ativo.guard';
+import {CurrentTenant} from '../common/decorators/current-tenant.decorator';
+import {id,revisao} from './comercial.dto';
+import {OperacaoAtacadoService} from './operacao.service';
+import {ACOES_OPERACIONAIS} from './operacao-regras';
+const dto=z.object({revisao,acao:z.enum(ACOES_OPERACIONAIS),linhas:z.array(z.object({id,quantidade:z.number().int().min(0).max(1000000000)}).strict()).min(1).max(100).optional(),motivo:z.string().trim().min(3).max(500).optional()}).strict();
+@Controller('atacado/operacao')
+@UseGuards(JwtAuthGuard,TenantGuard,ModuloAtivoGuard)
+@ExigirModulo('PEDIDOS_ATACADO')
+export class OperacaoAtacadoController{
+ constructor(private readonly svc:OperacaoAtacadoService){}
+ private ator(r:any):string{if(!r.user?.funcionarioId)throw new ForbiddenException('Funcionário não identificado.');return r.user.funcionarioId}
+ @Get() fila(@CurrentTenant() e:number,@Req() r:any,@Query('pagina') p?:string){const v=z.coerce.number().int().min(1).max(100000).safeParse(p??1);if(!v.success)throw new BadRequestException('Página inválida.');return this.svc.fila(e,this.ator(r),v.data)}
+ @Post(':id/acao') agir(@CurrentTenant() e:number,@Req() r:any,@Param('id') i:string,@Body() d:unknown){const v=dto.safeParse(d),key=id.safeParse(i);if(!v.success||!key.success)throw new BadRequestException('Dados operacionais inválidos.');return this.svc.agir(e,this.ator(r),key.data,v.data)}
+}
