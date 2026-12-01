@@ -15,5 +15,6 @@ export class OperacaoAtacadoController{
  constructor(private readonly svc:OperacaoAtacadoService){}
  private ator(r:any):string{if(!r.user?.funcionarioId)throw new ForbiddenException('Funcionário não identificado.');return r.user.funcionarioId}
  @Get() fila(@CurrentTenant() e:number,@Req() r:any,@Query('pagina') p?:string){const v=z.coerce.number().int().min(1).max(100000).safeParse(p??1);if(!v.success)throw new BadRequestException('Página inválida.');return this.svc.fila(e,this.ator(r),v.data)}
+ @Get(':id/expedicao') preparar(@CurrentTenant() e:number,@Req() r:any,@Param('id') i:string){const key=id.safeParse(i);if(!key.success)throw new BadRequestException('Pedido inválido.');return this.svc.prepararExpedicao(e,this.ator(r),key.data)}
  @Post(':id/acao') agir(@CurrentTenant() e:number,@Req() r:any,@Param('id') i:string,@Body() d:unknown){const v=dto.safeParse(d),key=id.safeParse(i);if(!v.success||!key.success)throw new BadRequestException('Dados operacionais inválidos.');return this.svc.agir(e,this.ator(r),key.data,v.data)}
 }
