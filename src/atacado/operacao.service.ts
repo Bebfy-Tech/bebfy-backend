@@ -9,6 +9,8 @@ import {planejarBaixaLivre} from '../produtos/lotes/rastreabilidade';
 import {diaComercial} from './precos-regras';
 import {validarFase,validarLinhas,exigirCompleto} from './operacao-regras';
 import type {AcaoOperacional} from './operacao-regras';
+type LinhaCarga={itemId:string;loteId:number|null;quantidade:number};
+type DadosCarga={revisao:number;linhas:LinhaCarga[]};
 type Dados={revisao:number;acao:AcaoOperacional;linhas?:{id:string;quantidade:number}[];motivo?:string};
 @Injectable()
 export class OperacaoAtacadoService{
@@ -30,18 +32,22 @@ export class OperacaoAtacadoService{
   const gestor=await this.acesso(this.db,e,a);
   const deps=gestor?undefined:(await this.db.acessoDeposito.findMany({where:{empresaId:e,funcionarioId:a,permissoes:{hasEvery:['CONSULTAR','AJUSTAR']}},select:{depositoId:true}})).map(x=>x.depositoId);
   const where={empresaId:e,status:'RESERVADO',...(deps?{depositoId:{in:deps}}:{})};
-  const [total,itens]=await this.db.$transaction([this.db.pedidoAtacado.count({where}),this.db.pedidoAtacado.findMany({where,orderBy:[{reservaAte:'asc'},{id:'asc'}],skip:(pagina-1)*30,take:30,select:{id:true,revisao:true,faseOperacional:true,reservaAte:true,depositoId:true,criadoEm:true,condicoes:true,separadorId:true,conferenteId:true,itens:{select:{id:true,produtoId:true,unidades:true,separadas:true,conferidas:true,snapshot:true}}}})]);
+  const [total,itens]=await this.db.$transaction([this.db.pedidoAtacado.count({where}),this.db.pedidoAtacado.findMany({where,orderBy:[{reservaAte:'asc'},{id:'asc'}],skip:(pagina-1)*30,take:30,select:{id:true,revisao:true,faseOperacional:true,reservaAte:true,depositoId:true,criadoEm:true,condicoes:true,separadorId:true,conferenteId:true,carregamentoEm:true,carregamentoPor:true,itens:{select:{id:true,produtoId:true,unidades:true,separadas:true,conferidas:true,snapshot:true}}}})]);
   return {total,pagina,limite:30,itens:itens.map(({condicoes,itens,...p})=>({...p,clienteNome:(condicoes as {clienteNome?:string}).clienteNome??'',itens:itens.map(({snapshot,...i})=>({...i,produtoNome:(snapshot as {produtoNome?:string}).produtoNome??'',embalagemNome:(snapshot as {embalagemNome?:string}).embalagemNome??''}))}))};
  }
  // Read-only proposal: no physical stock, reservation, financial or lot mutation.
  async prepararExpedicao(e:number,a:string,id:string){
-  return this.comercial.serial(async tx=>{
+  return this.comercial.serial(tx=>this.previaTx(tx,e,a,id));
+ }
+ private async previaTx(tx:Prisma.TransactionClient,e:number,a:string,id:string){
    const p=await this.pedidos.fichaPedido(tx,e,id);
    if(!p.depositoId||p.status!=='RESERVADO'||p.faseOperacional!=='CONFERIDO'||!p.reservaAte||p.reservaAte<=new Date())throw new ConflictException('Pedido precisa estar conferido e com reserva válida.');
    await this.acesso(tx,e,a,p.depositoId);
    exigirCompleto(p.itens,'separadas');exigirCompleto(p.itens,'conferidas');
    const dep=await tx.deposito.findFirst({where:{empresaId:e,id:p.depositoId,ativo:true,permiteVenda:true},select:{id:true,nome:true,codigo:true}});
    if(!dep)throw new ConflictException('Depósito indisponível para expedição.');
+   const cond=p.condicoes as {clienteNome?:string;enderecoEntrega?:string|null};
+   const base={id:p.id,revisao:p.revisao,deposito:dep,clienteNome:cond.clienteNome??'',enderecoEntrega:cond.enderecoEntrega??null,reservaAte:p.reservaAte,geradoEm:new Date(),natureza:'SUGESTAO_SEM_BAIXA' as const,carregamentoEm:p.carregamentoEm,carregamentoPor:p.carregamentoPor};
    const hoje=diaComercial().toISOString().slice(0,10);
    const itens=[];
    for(const i of p.itens){
@@ -58,8 +64,25 @@ export class OperacaoAtacadoService{
     const snap=i.snapshot as {produtoNome?:string;embalagemNome?:string};
     itens.push({id:i.id,produtoId:i.produtoId,produtoNome:snap.produtoNome??'',embalagemNome:snap.embalagemNome??'',unidades:i.unidades,conferidas:i.conferidas,lotesSugeridos,semLote});
    }
-   const cond=p.condicoes as {clienteNome?:string;enderecoEntrega?:string|null};
-   return {id:p.id,revisao:p.revisao,deposito:dep,clienteNome:cond.clienteNome??'',enderecoEntrega:cond.enderecoEntrega??null,reservaAte:p.reservaAte,geradoEm:new Date(),natureza:'SUGESTAO_SEM_BAIXA',itens};
+   return {...base,itens,carregamentoItens:p.carregamentoItens};
+ }
+ // A confirmed load is an attestation, not a per-lot reservation or dispatch authorization.
+ async confirmarCarregamento(e:number,a:string,id:string,d:DadosCarga){
+  return this.comercial.serial(async tx=>{
+   await lockEmpresaDepositos(tx,e);
+   const p=await this.pedidos.fichaPedido(tx,e,id);
+   if(!p.depositoId)throw new ConflictException('Pedido sem depósito.');
+   await this.acesso(tx,e,a,p.depositoId);
+   if(p.revisao!==d.revisao||p.carregamentoEm)throw new ConflictException('Pedido alterado ou carregamento já registrado.');
+   const previa=await this.previaTx(tx,e,a,id);
+   const esperadas: LinhaCarga[]=previa.itens.flatMap(i=>[...i.lotesSugeridos.map(l=>({itemId:i.id,loteId:l.loteId,quantidade:l.quantidade})),...(i.semLote>0?[{itemId:i.id,loteId:null,quantidade:i.semLote}]:[])]);
+   const chave=(l:LinhaCarga)=>JSON.stringify([l.itemId,l.loteId,l.quantidade]);
+   if(!esperadas.length||esperadas.length!==d.linhas.length||JSON.stringify(esperadas.map(chave).sort())!==JSON.stringify(d.linhas.map(chave).sort()))throw new ConflictException('Lotes ou quantidades divergentes. Atualize a prévia e confira novamente.');
+   const em=new Date();
+   const snapshot:Prisma.InputJsonValue=JSON.parse(JSON.stringify(previa.itens));
+   await tx.pedidoAtacado.update({where:{id},data:{carregamentoEm:em,carregamentoPor:a,carregamentoItens:snapshot,revisao:{increment:1}}});
+   await this.comercial.audit(tx,e,a,'PedidoAtacado',id,'CONFIRMAR_CARREGAMENTO',{linhas:d.linhas,carregamentoEm:em});
+   return {id,revisao:p.revisao+1,carregamentoEm:em,carregamentoPor:a};
   });
  }
  async agir(e:number,a:string,id:string,d:Dados){
@@ -74,6 +97,7 @@ export class OperacaoAtacadoService{
    if(retorno&&(!gestor||!d.motivo||d.motivo.trim().length<3))throw new BadRequestException('Devolução exige gestor e justificativa.');
    let fase=p.faseOperacional;
    const data:Prisma.PedidoAtacadoUncheckedUpdateInput={revisao:{increment:1}};
+   if(retorno){data.carregamentoEm=null;data.carregamentoPor=null;data.carregamentoItens=Prisma.DbNull;}
    switch(d.acao){
     case 'INICIAR':fase='SEPARACAO';data.separadorId=a;data.separacaoEm=new Date();break;
     case 'SEPARAR':
@@ -100,7 +124,7 @@ export class OperacaoAtacadoService{
      fase='AGUARDANDO';data.separadorId=null;data.conferenteId=null;data.separacaoEm=null;data.conferenciaEm=null;break;
    }
    await tx.pedidoAtacado.update({where:{id},data:{...data,faseOperacional:fase}});
-   await this.comercial.audit(tx,e,a,'PedidoAtacado',id,'OPERACAO_'+d.acao,{anterior:p.faseOperacional,atual:fase,linhas:d.linhas,motivo:d.motivo});
+   await this.comercial.audit(tx,e,a,'PedidoAtacado',id,'OPERACAO_'+d.acao,{anterior:p.faseOperacional,atual:fase,linhas:d.linhas,motivo:d.motivo,carregamentoAnterior:retorno?p.carregamentoItens:undefined});
    return {id,faseOperacional:fase,revisao:p.revisao+1};
   });
  }
