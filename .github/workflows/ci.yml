@@ -70,7 +70,11 @@ jobs:
         run: npm run test:integration
       - name: Commercial wholesale API integration with isolated feature flag
         env:
+          NODE_ENV: test
           BEBFY_COMERCIAL_ATACADO_ENABLED: 'true'
+          BEBFY_MULTI_DEPOSITOS_ENABLED: 'true'
+          BEBFY_PEDIDOS_ATACADO_ENABLED: 'true'
+          BEBFY_CREDITO_B2B_ENABLED: 'true'
         run: npx vitest run --config vitest.config.comercial.ts
       - name: Audit stored password hashes without exposing credentials
         run: npm run security:audit-passwords

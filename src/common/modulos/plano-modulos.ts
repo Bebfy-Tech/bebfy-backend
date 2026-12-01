@@ -7,14 +7,19 @@ import { PrismaService } from '../../core/prisma/prisma.service';
 export const MULTI_DEPOSITOS_DISPONIVEL = process.env.BEBFY_MULTI_DEPOSITOS_ENABLED === 'true';
 // Experimental commercial block: disabled unless explicitly enabled in an isolated environment.
 export const COMERCIAL_ATACADO_DISPONIVEL = process.env.BEBFY_COMERCIAL_ATACADO_ENABLED === 'true';
+// Test-only release gate: the operational catalogue remains unchanged outside the isolated suite.
+const HOMOLOGACAO_PEDIDOS = process.env.NODE_ENV==='test' && process.env.BEBFY_PEDIDOS_ATACADO_ENABLED==='true' && COMERCIAL_ATACADO_DISPONIVEL && MULTI_DEPOSITOS_DISPONIVEL;
+const HOMOLOGACAO_CREDITO = HOMOLOGACAO_PEDIDOS && process.env.BEBFY_CREDITO_B2B_ENABLED==='true';
 export const MODULOS_IMPLEMENTADOS: NomeModulo[] = [
   'CAIXA_PDV','FIADOS','VASILHAMES_RETORNAVEIS','ENTREGAS_DELIVERY',
   'ESTOQUE_LOTES','COMPRAS_FORNECEDORES','RELATORIOS_AVANCADOS',
+  ...(HOMOLOGACAO_PEDIDOS?['PEDIDOS_ATACADO' as NomeModulo]:[]),
+  ...(HOMOLOGACAO_CREDITO?['CREDITO_B2B' as NomeModulo]:[]),
   ...(COMERCIAL_ATACADO_DISPONIVEL?['TABELA_PRECO_VOLUME' as NomeModulo]:[]),
   ...(MULTI_DEPOSITOS_DISPONIVEL?['MULTI_DEPOSITOS' as NomeModulo]:[]),
 ];
 export const MODULOS_PENDENTES: NomeModulo[] = [
-  'PEDIDOS_ATACADO',...(!COMERCIAL_ATACADO_DISPONIVEL?['TABELA_PRECO_VOLUME' as NomeModulo]:[]),'ROTAS_CAMINHOES','CREDITO_B2B',
+  ...(!HOMOLOGACAO_PEDIDOS?['PEDIDOS_ATACADO' as NomeModulo]:[]),...(!COMERCIAL_ATACADO_DISPONIVEL?['TABELA_PRECO_VOLUME' as NomeModulo]:[]),'ROTAS_CAMINHOES',...(!HOMOLOGACAO_CREDITO?['CREDITO_B2B' as NomeModulo]:[]),
   ...(!MULTI_DEPOSITOS_DISPONIVEL?['MULTI_DEPOSITOS' as NomeModulo]:[]),'PORTAL_B2B','COMODATO_EQUIPAMENTOS','VENDEDORES_EXTERNOS','OPERACAO_OFFLINE',
 ];
 // Contratos legados preservam exclusivamente os sete recursos originais.
