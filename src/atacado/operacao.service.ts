@@ -5,6 +5,8 @@ import {ComercialService} from './comercial.service';
 import {PedidosService} from './pedidos.service';
 import {consultarModulos} from '../common/modulos/plano-modulos';
 import {lockEmpresaDepositos} from '../saas/depositos-entitlement';
+import {planejarBaixaLivre} from '../produtos/lotes/rastreabilidade';
+import {diaComercial} from './precos-regras';
 import {validarFase,validarLinhas,exigirCompleto} from './operacao-regras';
 import type {AcaoOperacional} from './operacao-regras';
 type Dados={revisao:number;acao:AcaoOperacional;linhas?:{id:string;quantidade:number}[];motivo?:string};
@@ -30,6 +32,35 @@ export class OperacaoAtacadoService{
   const where={empresaId:e,status:'RESERVADO',...(deps?{depositoId:{in:deps}}:{})};
   const [total,itens]=await this.db.$transaction([this.db.pedidoAtacado.count({where}),this.db.pedidoAtacado.findMany({where,orderBy:[{reservaAte:'asc'},{id:'asc'}],skip:(pagina-1)*30,take:30,select:{id:true,revisao:true,faseOperacional:true,reservaAte:true,depositoId:true,criadoEm:true,condicoes:true,separadorId:true,conferenteId:true,itens:{select:{id:true,produtoId:true,unidades:true,separadas:true,conferidas:true,snapshot:true}}}})]);
   return {total,pagina,limite:30,itens:itens.map(({condicoes,itens,...p})=>({...p,clienteNome:(condicoes as {clienteNome?:string}).clienteNome??'',itens:itens.map(({snapshot,...i})=>({...i,produtoNome:(snapshot as {produtoNome?:string}).produtoNome??'',embalagemNome:(snapshot as {embalagemNome?:string}).embalagemNome??''}))}))};
+ }
+ // Read-only proposal: no physical stock, reservation, financial or lot mutation.
+ async prepararExpedicao(e:number,a:string,id:string){
+  return this.comercial.serial(async tx=>{
+   const p=await this.pedidos.fichaPedido(tx,e,id);
+   if(!p.depositoId||p.status!=='RESERVADO'||p.faseOperacional!=='CONFERIDO'||!p.reservaAte||p.reservaAte<=new Date())throw new ConflictException('Pedido precisa estar conferido e com reserva válida.');
+   await this.acesso(tx,e,a,p.depositoId);
+   exigirCompleto(p.itens,'separadas');exigirCompleto(p.itens,'conferidas');
+   const dep=await tx.deposito.findFirst({where:{empresaId:e,id:p.depositoId,ativo:true,permiteVenda:true},select:{id:true,nome:true,codigo:true}});
+   if(!dep)throw new ConflictException('Depósito indisponível para expedição.');
+   const hoje=diaComercial().toISOString().slice(0,10);
+   const itens=[];
+   for(const i of p.itens){
+    const where={empresaId:e,depositoId:dep.id,produtoId:i.produtoId};
+    const saldo=await tx.saldoDeposito.findUnique({where:{empresaId_depositoId_produtoId:where}});
+    if(!saldo||saldo.reservada<i.unidades)throw new ConflictException('Reserva inconsistente. Reconcilie o estoque antes de expedir.');
+    const lotes=await tx.loteProduto.findMany({where});
+    const bloqueado=saldo.avariada+saldo.quarentena;
+    // Current eligible stock must still cover every reservation, not just this order.
+    planejarBaixaLivre(lotes,saldo.quantidade,saldo.reservada,hoje,true,bloqueado);
+    const plano=planejarBaixaLivre(lotes,saldo.quantidade,i.unidades,hoje,true,bloqueado);
+    const lotesSugeridos=plano.map(({lote,quantidade})=>({loteId:lote.id,numeroLote:lote.numeroLote,dataVencimento:lote.dataVencimento,quantidade}));
+    const semLote=i.unidades-lotesSugeridos.reduce((n,l)=>n+l.quantidade,0);
+    const snap=i.snapshot as {produtoNome?:string;embalagemNome?:string};
+    itens.push({id:i.id,produtoId:i.produtoId,produtoNome:snap.produtoNome??'',embalagemNome:snap.embalagemNome??'',unidades:i.unidades,conferidas:i.conferidas,lotesSugeridos,semLote});
+   }
+   const cond=p.condicoes as {clienteNome?:string;enderecoEntrega?:string|null};
+   return {id:p.id,revisao:p.revisao,deposito:dep,clienteNome:cond.clienteNome??'',enderecoEntrega:cond.enderecoEntrega??null,reservaAte:p.reservaAte,geradoEm:new Date(),natureza:'SUGESTAO_SEM_BAIXA',itens};
+  });
  }
  async agir(e:number,a:string,id:string,d:Dados){
   return this.comercial.serial(async tx=>{
