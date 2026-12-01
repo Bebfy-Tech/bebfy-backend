@@ -1827,6 +1827,9 @@ model PedidoAtacado {
  conferenteId String?
  separacaoEm DateTime?
  conferenciaEm DateTime?
+ carregamentoEm DateTime?
+ carregamentoPor String?
+ carregamentoItens Json?
  revisao Int @default(0)
  condicoes Json
  total Decimal @db.Decimal(18,2)
