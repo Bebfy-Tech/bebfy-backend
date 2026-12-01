@@ -53,9 +53,11 @@ export class PedidosService{
   // Revalidate current product/packaging, margin, validity and prices before acceptance.
   for(const i of linhas){const atual=await this.comercial.calcular(tx,e,{tabelaId:t.id,produtoId:i.produtoId,embalagemId:i.embalagemId,quantidade:i.quantidade,descontoPercentual:Number(i.descontoPercentual)});if(atual.unidades!==i.unidades||!atual.total.eq(i.total))throw new ConflictException('Preço ou embalagem alterados. Revise o orçamento.')}
   if(c.pagamento==='PRAZO'&&!m.CREDITO_B2B)throw new ForbiddenException('Crédito B2B indisponível.');
-  const pedido=await tx.pedidoAtacado.create({data:{empresaId:e,perfilId:p.id,orcamentoId:id,criadoPor:a,condicoes:json(o.condicoes),total:o.total,valorPrazo:c.pagamento==='PRAZO'?o.total:0,itens:{create:linhas.map(i=>({empresaId:e,produtoId:i.produtoId,unidades:i.unidades,snapshot:json(i),total:new Prisma.Decimal(i.total)}))}},include:{itens:true}});
+  // Composite tenant keys overlap in nested writes; persist explicit scalars in one transaction.
+  const pedido=await tx.pedidoAtacado.create({data:{empresaId:e,perfilId:p.id,orcamentoId:id,criadoPor:a,condicoes:json(o.condicoes),total:o.total,valorPrazo:c.pagamento==='PRAZO'?o.total:0}});
+  await tx.itemPedidoAtacado.createMany({data:linhas.map(i=>({empresaId:e,pedidoId:pedido.id,produtoId:i.produtoId,unidades:i.unidades,snapshot:json(i),total:new Prisma.Decimal(i.total)}))});
   await tx.orcamentoAtacado.update({where:{id},data:{status:'CONVERTIDO',revisao:{increment:1}}});
-  await this.comercial.audit(tx,e,a,'PedidoAtacado',pedido.id,'CONVERTER_ORCAMENTO',{orcamentoId:id,total:o.total});return pedido;
+  await this.comercial.audit(tx,e,a,'PedidoAtacado',pedido.id,'CONVERTER_ORCAMENTO',{orcamentoId:id,total:o.total});return this.fichaPedido(tx,e,pedido.id);
  })}
  async fichaPedido(tx:Tx,e:number,id:string){const p=await tx.pedidoAtacado.findFirst({where:{empresaId:e,id},include:{itens:{orderBy:{produtoId:'asc'}}}});if(!p)throw new NotFoundException('Pedido não encontrado.');return p}
  async consultarPedido(e:number,id:string){return this.fichaPedido(this.db,e,id)}
