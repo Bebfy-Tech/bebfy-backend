@@ -1,5 +1,7 @@
 import {iniciarOperacao} from '../../common/idempotencia';
 import { formasOperacionais, resolverPagamento } from '../../financeiro/pagamentos-operacionais';
+import {exigirCreditoCompartilhado} from '../../atacado/credito-operacional';
+import {consultarModulos} from '../../common/modulos/plano-modulos';
 import { exigirCredito } from '../clientes/credito';
 import {
   Injectable,
@@ -21,6 +23,8 @@ export class FiadosService {
     const {chaveOperacao,...dados}=createFiadoDto;
     const op=await iniciarOperacao(tx,empresaId,'FIADO_MANUAL',chaveOperacao,{...dados,funcionarioId});
     if(op?.recursoId){const anterior=await tx.historicoFiado.findFirst({where:{id:op.recursoId,cliente:{empresaId}}});if(!anterior)throw new ConflictException('Lançamento anterior indisponível.');return anterior;}
+    const compartilhado=createFiadoDto.tipo===TipoTransacaoFiado.DEBITO&&process.env.BEBFY_CREDITO_B2B_ENABLED==='true'&&(await consultarModulos(tx,empresaId)).CREDITO_B2B;
+    if(compartilhado){const lock=await tx.cliente.updateMany({where:{id:createFiadoDto.clienteId,empresaId,ativo:true},data:{ativo:true}});if(lock.count!==1)throw new NotFoundException('Cliente indisponível.');}
     const cliente = await tx.cliente.findFirst({
       where: { id: createFiadoDto.clienteId, empresaId, ativo: true },
     });
@@ -31,7 +35,7 @@ export class FiadosService {
 
     const valorNum = Number(createFiadoDto.valor);
     const saldoAtual = Number(cliente.saldoDevedor);
-    if (createFiadoDto.tipo === TipoTransacaoFiado.DEBITO) exigirCredito(cliente, valorNum);
+    if (createFiadoDto.tipo === TipoTransacaoFiado.DEBITO){exigirCredito(cliente, valorNum);if(compartilhado)await exigirCreditoCompartilhado(tx,empresaId,cliente.id,valorNum);}
 
       if (createFiadoDto.vendaId) {
         const venda = await tx.venda.findFirst({ where: { id: createFiadoDto.vendaId, empresaId, clienteId: createFiadoDto.clienteId } });

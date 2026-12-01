@@ -7,6 +7,7 @@ import { AtualizarEntregaDto } from './dto/delivery.dto';
 import { validarTransicaoEntrega, resumoDelivery } from './delivery-regras';
 import { aplicarCasco } from '../../produtos/vasilhames/saldos';
 import { exigirDocumentoVenda } from '../../core/configuracoes/configuracoes-regras';
+import {exigirCreditoCompartilhado} from '../../atacado/credito-operacional';
 import { exigirCredito } from '../clientes/credito';
 import {
   Injectable,
@@ -276,6 +277,7 @@ export class VendasService {
         if (!clienteAtual) throw new NotFoundException('Cliente indisponível.');
         const novoSaldo = Number(clienteAtual.saldoDevedor) + valorFiado;
         exigirCredito(clienteAtual, valorFiado);
+        if(modulos.CREDITO_B2B)await exigirCreditoCompartilhado(tx,empresaId,clienteAtual.id,valorFiado);
         const atualizacao = await tx.cliente.updateMany({
           where: {
             id: createVendaDto.clienteId,
