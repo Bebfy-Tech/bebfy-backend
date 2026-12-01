@@ -1,6 +1,6 @@
 import {z} from 'zod';
 // Numeric dimensions in millimeters; no arbitrary CSS or HTML is accepted.
-export const documentos=['venda','fiado','extrato','financeiro','vasilhames','entrega','relatorio','dre','caixa','compra','inventario'] as const;
+export const documentos=['venda','fiado','extrato','financeiro','vasilhames','entrega','relatorio','dre','caixa','compra','inventario','orcamentoAtacado','pedidoAtacado'] as const;
 export type Documento=typeof documentos[number];
 export const perfilSchema=z.object({
  papel:z.enum(['58','80','A4','A5','PERSONALIZADO']),
