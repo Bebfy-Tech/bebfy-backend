@@ -49,6 +49,32 @@ export class ComercialService {
  async salvarVendedor(e:number,ator:string,d:VendedorDto,id?:string,rev?:number){return this.serial(async tx=>{const f=await tx.funcionario.findFirst({where:{empresaId:e,id:d.funcionarioId}});if(!f||(d.ativo&&!f.ativo))throw new BadRequestException('Funcionário indisponível.');const anterior=id?await tx.vendedorAtacado.findFirst({where:{empresaId:e,id}}):null;if(id&&!anterior)throw new NotFoundException('Vendedor não encontrado.');if(anterior&&(anterior.revisao!==rev||anterior.funcionarioId!==d.funcionarioId))throw new ConflictException('Vendedor alterado ou funcionário diferente.');const v=anterior?await tx.vendedorAtacado.update({where:{id:anterior.id},data:{...d,revisao:{increment:1}}}):await tx.vendedorAtacado.create({data:{empresaId:e,...d}});await this.audit(tx,e,ator,'VendedorAtacado',v.id,'SALVAR_VENDEDOR_ATACADO',{anterior,atual:v});return v})}
  async perfis(e:number,pagina:number,q:string){const where={empresaId:e,cliente:{nome:{contains:q,mode:'insensitive' as const}}};const [total,itens]=await this.db.$transaction([this.db.perfilClienteB2B.count({where}),this.db.perfilClienteB2B.findMany({where,include:perfilInclude,orderBy:{id:'asc'},skip:(pagina-1)*30,take:30})]);return {total,pagina,limite:30,itens}}
  async salvarPerfil(e:number,ator:string,d:PerfilDto,id?:string,rev?:number){return this.serial(async tx=>{const c=await tx.cliente.findFirst({where:{empresaId:e,id:d.clienteId},select:clienteSelect});if(!c||(d.ativo&&!c.ativo))throw new BadRequestException('Cliente indisponível.');if(d.tabelaId){const t=await this.tabela(tx,e,d.tabelaId);if(d.ativo&&!t.ativo)throw new BadRequestException('Tabela inativa.')}if(d.vendedorId){const v=await tx.vendedorAtacado.findFirst({where:{empresaId:e,id:d.vendedorId},include:{funcionario:{select:{ativo:true}}}});if(!v||d.ativo&&(!v.ativo||!v.funcionario.ativo))throw new BadRequestException('Vendedor indisponível.');}const anterior=id?await tx.perfilClienteB2B.findFirst({where:{empresaId:e,id}}):null;if(id&&!anterior)throw new NotFoundException('Perfil não encontrado.');if(anterior&&(anterior.revisao!==rev||anterior.clienteId!==d.clienteId))throw new ConflictException('Perfil alterado ou cliente diferente.');const v=anterior?await tx.perfilClienteB2B.update({where:{id:anterior.id},data:{...d,revisao:{increment:1}},include:perfilInclude}):await tx.perfilClienteB2B.create({data:{empresaId:e,...d},include:perfilInclude});await this.audit(tx,e,ator,'PerfilClienteB2B',v.id,'SALVAR_PERFIL_B2B',{anterior,atual:v});return v})}
+ async enderecos(e:number,id:string){
+  const p=await this.db.perfilClienteB2B.findFirst({where:{empresaId:e,id},select:{revisao:true}});
+  if(!p)throw new NotFoundException('Perfil B2B não encontrado.');
+  return {revisao:p.revisao,itens:await this.db.enderecoClienteB2B.findMany({where:{empresaId:e,perfilId:id},orderBy:[{ativo:'desc'},{nome:'asc'},{id:'asc'}],take:100})};
+ }
+ async salvarEndereco(e:number,a:string,perfilId:string,d:{revisao:number;nome:string;endereco:string;ativo:boolean},id?:string){
+  return this.serial(async tx=>{
+   const p=await tx.perfilClienteB2B.findFirst({where:{empresaId:e,id:perfilId}});
+   if(!p)throw new NotFoundException('Perfil B2B não encontrado.');
+   if(p.revisao!==d.revisao)throw new ConflictException('Perfil alterado. Atualize a consulta.');
+   const anterior=id?await tx.enderecoClienteB2B.findFirst({where:{empresaId:e,perfilId,id}}):null;
+   if(id&&!anterior)throw new NotFoundException('Endereço não encontrado.');
+   if(!id&&await tx.enderecoClienteB2B.count({where:{empresaId:e,perfilId}})>=100)throw new BadRequestException('Limite de 100 endereços por cliente.');
+   const {revisao,...dados}=d;
+   const atual=anterior?await tx.enderecoClienteB2B.update({where:{id:anterior.id},data:dados}):await tx.enderecoClienteB2B.create({data:{...dados,empresaId:e,perfilId}});
+   await tx.perfilClienteB2B.update({where:{id:perfilId},data:{revisao:{increment:1}}});
+   await this.audit(tx,e,a,'PerfilClienteB2B',perfilId,'SALVAR_ENDERECO_B2B',{anterior,atual});
+   return atual;
+  });
+ }
+ async historicoCliente(e:number,id:string,pagina:number){
+  if(!await this.db.perfilClienteB2B.findFirst({where:{empresaId:e,id},select:{id:true}}))throw new NotFoundException('Perfil B2B não encontrado.');
+  const where={empresaId:e,perfilId:id};
+  const [total,itens]=await this.db.$transaction([this.db.pedidoAtacado.count({where}),this.db.pedidoAtacado.findMany({where,select:{id:true,status:true,total:true,valorPrazo:true,criadoEm:true,reservaAte:true},orderBy:[{criadoEm:'desc'},{id:'desc'}],skip:(pagina-1)*20,take:20})]);
+  return {total,pagina,limite:20,itens};
+ }
  async creditoTx(tx:Tx,e:number,id:string,pretendido:Prisma.Decimal|number,comprometidoAdicional:Prisma.Decimal|number=0){return analisarCredito(tx,e,id,pretendido,comprometidoAdicional)}
  async credito(e:number,id:string,valor:number){return this.db.$transaction(tx=>this.creditoTx(tx,e,id,valor),{isolationLevel:Prisma.TransactionIsolationLevel.RepeatableRead})}
  async politicaCredito(e:number,ator:string,id:string,d:{revisao:number;creditoBloqueado:boolean;bloquearVencidos:boolean;motivo:string}){

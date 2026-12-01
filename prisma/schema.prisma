@@ -1787,6 +1787,7 @@ model PerfilClienteB2B {
  @@unique([empresaId,clienteId])
  @@index([empresaId,vendedorId])
  @@index([empresaId,tabelaId])
+ enderecos EnderecoClienteB2B[]
 }
 
 model OrcamentoAtacado {
@@ -1846,4 +1847,19 @@ model ItemPedidoAtacado {
  total Decimal @db.Decimal(18,2)
  @@unique([pedidoId,produtoId])
  @@index([empresaId,produtoId])
+}
+
+model EnderecoClienteB2B {
+ id String @id @default(uuid())
+ empresaId Int
+ perfilId String
+ perfil PerfilClienteB2B @relation(fields:[empresaId,perfilId],references:[empresaId,id],onDelete:Restrict)
+ nome String @db.VarChar(100)
+ endereco String @db.VarChar(500)
+ ativo Boolean @default(true)
+ criadoEm DateTime @default(now())
+ atualizadoEm DateTime @updatedAt
+ @@unique([empresaId,id])
+ @@unique([perfilId,nome])
+ @@index([empresaId,perfilId,ativo])
 }

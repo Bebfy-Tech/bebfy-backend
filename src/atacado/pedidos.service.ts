@@ -25,8 +25,10 @@ export class PedidosService{
   const itens=[] as Awaited<ReturnType<ComercialService['calcular']>>[];
   for(const item of d.itens)itens.push(await this.comercial.calcular(tx,e,{...item,tabelaId:p.tabelaId!}));
   const total=itens.reduce((v,i)=>v.plus(i.total),new Prisma.Decimal(0));
-  if(total.lt(p.pedidoMinimo)||total.gt(9999999999999999.99))throw new BadRequestException('Total fora dos limites comerciais.');
-  const condicoes={clienteId:p.clienteId,clienteNome:p.cliente.nome,tabelaId:p.tabelaId,tabelaRevisao:itens[0].tabelaRevisao,perfilRevisao:p.revisao,vendedorId:p.vendedorId,vendedorNome:p.vendedor?.funcionario.nome??null,comissaoPercentual:p.vendedor?.comissaoPercentual.toString()??'0',pagamento:d.pagamento,prazoDias:d.pagamento==='PRAZO'?p.prazoDias:0,enderecoEntrega:p.enderecoEntrega,pedidoMinimo:p.pedidoMinimo.toString()};
+  if(total.lt(p.pedidoMinimo)||total.gt('9999999999999999.99'))throw new BadRequestException('Total fora dos limites comerciais.');
+  const endereco=d.enderecoId?await tx.enderecoClienteB2B.findFirst({where:{empresaId:e,perfilId:p.id,id:d.enderecoId,ativo:true}}):null;
+  if(d.enderecoId&&!endereco)throw new BadRequestException('Endereço de entrega indisponível para este cliente.');
+  const condicoes={enderecoId:endereco?.id??null,enderecoNome:endereco?.nome??null,clienteId:p.clienteId,clienteNome:p.cliente.nome,tabelaId:p.tabelaId,tabelaRevisao:itens[0].tabelaRevisao,perfilRevisao:p.revisao,vendedorId:p.vendedorId,vendedorNome:p.vendedor?.funcionario.nome??null,comissaoPercentual:p.vendedor?.comissaoPercentual.toString()??'0',pagamento:d.pagamento,prazoDias:d.pagamento==='PRAZO'?p.prazoDias:0,enderecoEntrega:endereco?.endereco??p.enderecoEntrega,pedidoMinimo:p.pedidoMinimo.toString()};
   // Snapshot contains the negotiated price; costs never enter the customer-facing document.
   const linhas=itens.map(({custoTotal,margemPercentual,...i})=>i);
   return {perfilId:p.id,validadeAte,itens:json(linhas),condicoes:json(condicoes),total,observacao:d.observacao};
