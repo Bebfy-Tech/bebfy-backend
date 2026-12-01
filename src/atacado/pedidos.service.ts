@@ -75,13 +75,6 @@ export class PedidosService{
    if(tabela.revisao!==c.tabelaRevisao)throw new ConflictException('Tabela alterada. Gere novo orçamento.');
    const dep=await escolherDeposito(tx,e,a,'VENDER',d.depositoId);
    await tx.$queryRaw`SELECT "id" FROM "Deposito" WHERE "empresaId"=${e} AND "id"=${dep.id} FOR UPDATE`;
-   if(p.valorPrazo.gt(0)){
-    if(!m.CREDITO_B2B)throw new ForbiddenException('Crédito B2B indisponível.');
-    // Serialize approvals for the same customer; legacy credit integration must precede activation.
-    await tx.cliente.update({where:{id:perfil.clienteId},data:{saldoDevedor:{increment:0}}});
-    const credito=await this.comercial.creditoTx(tx,e,perfil.id,p.valorPrazo);
-    if(!credito.aprovavel)throw new BadRequestException(credito.motivos.join(' '));
-   }
    for(const i of p.itens){
     await travarProduto(tx,e,i.produtoId);
     const snap=i.snapshot as unknown as ItemSnapshot;
@@ -95,6 +88,13 @@ export class PedidosService{
     if(!saldo||saldo.quantidade-saldo.reservada-saldo.avariada-saldo.quarentena-vencido<i.unidades)throw new ConflictException('Estoque livre insuficiente para '+snap.produtoNome+'.');
     const upd=await tx.saldoDeposito.updateMany({where:{...where,quantidade:saldo.quantidade,reservada:saldo.reservada,avariada:saldo.avariada,quarentena:saldo.quarentena},data:{reservada:{increment:i.unidades}}});
     if(upd.count!==1)throw new ConflictException('Saldo alterado. Atualize o pedido.');
+   }
+   if(p.valorPrazo.gt(0)){
+    if(!m.CREDITO_B2B)throw new ForbiddenException('Crédito B2B indisponível.');
+    // Serialize approvals for the same customer; legacy credit integration must precede activation.
+    await tx.cliente.update({where:{id:perfil.clienteId},data:{saldoDevedor:{increment:0}}});
+    const credito=await this.comercial.creditoTx(tx,e,perfil.id,p.valorPrazo);
+    if(!credito.aprovavel)throw new BadRequestException(credito.motivos.join(' '));
    }
    const reservaAte=new Date(Date.now()+d.horas*3600000);
    const atual=await tx.pedidoAtacado.update({where:{id},data:{status:'RESERVADO',depositoId:dep.id,reservaAte,revisao:{increment:1}},include:{itens:true}});

@@ -25,3 +25,11 @@ export async function protegerTransicaoDepositos(tx:Tx,empresaId:number,antes:bo
 export async function lockEmpresaDepositos(tx:Tx,empresaId:number){
  await tx.$queryRaw`SELECT id FROM empresas WHERE id=${empresaId} FOR UPDATE`;
 }
+
+/** Called after any entitlement or plan mutation, in the same company-locked transaction. */
+export async function protegerReservasAtacado(tx:Tx,empresaId:number){
+ const empresa=await tx.empresa.findUniqueOrThrow({where:{id:empresaId},select:{plano:{select:{modulosPadrao:true}},modulosAtivos:{select:{modulo:true,ativo:true}}}});
+ const m=resolverModulos(empresa);
+ if((!m.PEDIDOS_ATACADO||!m.MULTI_DEPOSITOS)&&await tx.pedidoAtacado.count({where:{empresaId,status:'RESERVADO'}}))throw new ConflictException('Libere os pedidos reservados antes de retirar os módulos de atacado ou depósitos.');
+ if(!m.CREDITO_B2B&&await tx.pedidoAtacado.count({where:{empresaId,status:'RESERVADO',valorPrazo:{gt:0}}}))throw new ConflictException('Libere as reservas a prazo antes de retirar o crédito B2B.');
+}
