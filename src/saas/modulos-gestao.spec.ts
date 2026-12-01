@@ -1,4 +1,5 @@
 import {describe,it,expect,vi} from 'vitest';
+import {protegerReservasAtacado} from './depositos-entitlement';
 import {SaasService} from './saas.service';
 import type {PrismaService} from '../core/prisma/prisma.service';
 describe('SaaS: gestão de módulos',()=>{
@@ -8,11 +9,15 @@ describe('SaaS: gestão de módulos',()=>{
   expect(empresa.efetivos.FIADOS).toBe(false);expect(empresa.efetivos.PEDIDOS_ATACADO).toBe(false);
  });
  it('remove a exceção e volta a herdar o plano',async()=>{
-  const tx={empresa:{findUnique:vi.fn().mockResolvedValue({id:1}),findUniqueOrThrow:vi.fn().mockResolvedValue({plano:{modulosPadrao:['FIADOS']},modulosAtivos:[]})},empresaModulo:{deleteMany:vi.fn().mockResolvedValue({count:1})}};
+  const tx={$queryRaw:vi.fn().mockResolvedValue([]),pedidoAtacado:{count:vi.fn().mockResolvedValue(0)},empresa:{findUnique:vi.fn().mockResolvedValue({id:1}),findUniqueOrThrow:vi.fn().mockResolvedValue({plano:{modulosPadrao:['FIADOS']},modulosAtivos:[]})},empresaModulo:{deleteMany:vi.fn().mockResolvedValue({count:1})}};
   const db={$transaction:vi.fn().mockImplementation(async callback=>callback(tx))} as unknown as PrismaService;
   const service=new SaasService(db);
   await expect(service.restaurarModuloEmpresa(1,'FIADOS')).resolves.toEqual({modulo:'FIADOS',ativo:true});
   expect(tx.empresaModulo.deleteMany).toHaveBeenCalledWith({where:{empresaId:1,modulo:'FIADOS'}});
   await expect(service.restaurarModuloEmpresa(1,'INVALIDO')).rejects.toThrow();
+ });
+ it('impede retirada de modulos quando existem reservas',async()=>{
+  const tx={empresa:{findUniqueOrThrow:vi.fn().mockResolvedValue({plano:{modulosPadrao:['FIADOS']},modulosAtivos:[]})},pedidoAtacado:{count:vi.fn().mockResolvedValue(1)}} as unknown as import('@prisma/client').Prisma.TransactionClient;
+  await expect(protegerReservasAtacado(tx,1)).rejects.toThrow('Libere os pedidos reservados');
  });
 });
