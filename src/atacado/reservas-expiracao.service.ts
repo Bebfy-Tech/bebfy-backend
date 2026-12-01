@@ -13,7 +13,7 @@ export class ReservasExpiracaoService implements OnModuleInit,OnModuleDestroy{
   if(this.running)return;
   this.running=true;
   try{
-   const rows=await this.db.pedidoAtacado.findMany({where:{status:'RESERVADO',reservaAte:{lte:new Date()}},orderBy:[{reservaAte:'asc'},{id:'asc'}],take:50,select:{id:true,empresaId:true,revisao:true}});
+   const rows=await this.db.pedidoAtacado.findMany({where:{status:'RESERVADO',faseOperacional:'AGUARDANDO',reservaAte:{lte:new Date()}},orderBy:[{reservaAte:'asc'},{id:'asc'}],take:50,select:{id:true,empresaId:true,revisao:true}});
    for(const p of rows){
     try{await this.pedidos.liberar(p.empresaId,'SISTEMA',p.id,p.revisao,'Expiração automática da reserva.',true)}
     catch(e){if(!(e instanceof ConflictException))this.logger.error('Falha ao liberar reserva vencida. A operação será reavaliada.');else this.logger.warn('Reserva concorrente ou inconsistente.')}

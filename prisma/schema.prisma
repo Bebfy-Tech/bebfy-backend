@@ -1822,6 +1822,11 @@ model PedidoAtacado {
  depositoId String?
  deposito Deposito? @relation(fields:[empresaId,depositoId],references:[empresaId,id],onDelete:Restrict)
  status String @default("RASCUNHO")
+ faseOperacional String @default("AGUARDANDO")
+ separadorId String?
+ conferenteId String?
+ separacaoEm DateTime?
+ conferenciaEm DateTime?
  revisao Int @default(0)
  condicoes Json
  total Decimal @db.Decimal(18,2)
@@ -1835,6 +1840,7 @@ model PedidoAtacado {
  @@unique([empresaId,orcamentoId])
  @@index([empresaId,perfilId,status])
  @@index([empresaId,status,reservaAte])
+ @@index([empresaId,faseOperacional,status])
 }
 model ItemPedidoAtacado {
  id String @id @default(uuid())
@@ -1844,6 +1850,8 @@ model ItemPedidoAtacado {
  produtoId Int
  produto Produto @relation(fields:[empresaId,produtoId],references:[empresaId,id],onDelete:Restrict)
  unidades Int
+ separadas Int @default(0)
+ conferidas Int @default(0)
  snapshot Json
  total Decimal @db.Decimal(18,2)
  @@unique([pedidoId,produtoId])

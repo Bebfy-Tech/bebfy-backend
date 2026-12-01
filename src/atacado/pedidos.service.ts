@@ -111,6 +111,7 @@ export class PedidosService{
    await lockEmpresaDepositos(tx,e);
    const p=await this.fichaPedido(tx,e,id);
    if(p.status!=='RESERVADO'||p.revisao!==rev||!p.depositoId)throw new ConflictException('Reserva indisponível ou alterada.');
+   if(p.faseOperacional!=='AGUARDANDO')throw new ConflictException('Confirme a devolução das mercadorias separadas antes de liberar esta reserva.');
    if(expirar&&(!p.reservaAte||p.reservaAte>new Date()))throw new ConflictException('Reserva ainda não venceu.');
    await tx.$queryRaw`SELECT "id" FROM "Deposito" WHERE "empresaId"=${e} AND "id"=${p.depositoId} FOR UPDATE`;
    for(const i of p.itens){
