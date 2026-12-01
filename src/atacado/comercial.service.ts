@@ -1,6 +1,7 @@
 import {BadRequestException,ConflictException,Injectable,NotFoundException} from '@nestjs/common';
 import {Prisma} from '@prisma/client';
 import {PrismaService} from '../core/prisma/prisma.service';
+import {intervaloMes,percentualMeta} from './metas-regras';
 import {analisarCredito} from './credito-operacional';
 import {negociarPreco} from './condicoes-regras';
 import {dataComercial,exigirVigencia,precoVolume,validarFaixas} from './precos-regras';
@@ -47,6 +48,35 @@ export class ComercialService {
  async simular(e:number,d:SimularDto){return this.db.$transaction(tx=>this.calcular(tx,e,d),{isolationLevel:Prisma.TransactionIsolationLevel.RepeatableRead})}
  async vendedores(e:number,pagina:number,q:string){const where={empresaId:e,funcionario:{nome:{contains:q,mode:'insensitive' as const}}};const [total,itens]=await this.db.$transaction([this.db.vendedorAtacado.count({where}),this.db.vendedorAtacado.findMany({where,include:{funcionario:{select:funcionarioSelect}},orderBy:{id:'asc'},skip:(pagina-1)*30,take:30})]);return {total,pagina,limite:30,itens}}
  async salvarVendedor(e:number,ator:string,d:VendedorDto,id?:string,rev?:number){return this.serial(async tx=>{const f=await tx.funcionario.findFirst({where:{empresaId:e,id:d.funcionarioId}});if(!f||(d.ativo&&!f.ativo))throw new BadRequestException('Funcionário indisponível.');const anterior=id?await tx.vendedorAtacado.findFirst({where:{empresaId:e,id}}):null;if(id&&!anterior)throw new NotFoundException('Vendedor não encontrado.');if(anterior&&(anterior.revisao!==rev||anterior.funcionarioId!==d.funcionarioId))throw new ConflictException('Vendedor alterado ou funcionário diferente.');const v=anterior?await tx.vendedorAtacado.update({where:{id:anterior.id},data:{...d,revisao:{increment:1}}}):await tx.vendedorAtacado.create({data:{empresaId:e,...d}});await this.audit(tx,e,ator,'VendedorAtacado',v.id,'SALVAR_VENDEDOR_ATACADO',{anterior,atual:v});return v})}
+ async desempenhoVendedor(e:number,id:string,mes:string){
+  const {inicio,fim}=intervaloMes(mes);
+  return this.db.$transaction(async tx=>{
+   const v=await tx.vendedorAtacado.findFirst({where:{empresaId:e,id},select:{id:true,funcionario:{select:{nome:true}},comissaoPercentual:true}});
+   if(!v)throw new NotFoundException('Vendedor não encontrado.');
+   const meta=await tx.metaVendedorAtacado.findUnique({where:{empresaId_vendedorId_mes:{empresaId:e,vendedorId:id,mes}}});
+   const rows=await tx.$queryRaw<{status:string;quantidade:number;total:Prisma.Decimal;comissao:Prisma.Decimal}[]>`SELECT "status",count(*)::int AS quantidade,coalesce(sum("total"),0) AS total,
+    coalesce(sum(round("total"*COALESCE(("condicoes"->>'comissaoPercentual')::numeric,0)/100,2)),0) AS comissao
+    FROM "PedidoAtacado" WHERE "empresaId"=${e} AND "condicoes"->>'vendedorId'=${id}
+    AND "criadoEm">=${inicio} AND "criadoEm"<${fim}
+    AND ("status"<>'RESERVADO' OR "reservaAte">CURRENT_TIMESTAMP)
+    GROUP BY "status"`;
+   const reservado=rows.find(r=>r.status==='RESERVADO');
+   const valor=reservado?.total??new Prisma.Decimal(0);
+   return {mes,vendedor:v,meta:meta?.valor??null,revisao:meta?.revisao??null,reservado:valor,progresso:percentualMeta(valor,meta?.valor??null),comissaoPrevista:reservado?.comissao??new Prisma.Decimal(0),situacoes:rows.map(({comissao,...r})=>r),criterio:'Pedidos criados no mês, atualmente reservados e não vencidos. Comissão estimada, não exigível.'};
+  },{isolationLevel:Prisma.TransactionIsolationLevel.RepeatableRead});
+ }
+ async salvarMeta(e:number,a:string,id:string,d:{mes:string;valor:number;revisao:number|null}){
+  intervaloMes(d.mes);
+  return this.serial(async tx=>{
+   if(!await tx.vendedorAtacado.findFirst({where:{empresaId:e,id},select:{id:true}}))throw new NotFoundException('Vendedor não encontrado.');
+   const where={empresaId_vendedorId_mes:{empresaId:e,vendedorId:id,mes:d.mes}};
+   const anterior=await tx.metaVendedorAtacado.findUnique({where});
+   if((anterior?.revisao??null)!==d.revisao)throw new ConflictException('Meta alterada. Atualize a consulta.');
+   const atual=anterior?await tx.metaVendedorAtacado.update({where,data:{valor:d.valor,revisao:{increment:1}}}):await tx.metaVendedorAtacado.create({data:{empresaId:e,vendedorId:id,mes:d.mes,valor:d.valor}});
+   await this.audit(tx,e,a,'VendedorAtacado',id,'SALVAR_META_VENDEDOR',{anterior,atual});
+   return atual;
+  });
+ }
  async perfis(e:number,pagina:number,q:string){const where={empresaId:e,cliente:{nome:{contains:q,mode:'insensitive' as const}}};const [total,itens]=await this.db.$transaction([this.db.perfilClienteB2B.count({where}),this.db.perfilClienteB2B.findMany({where,include:perfilInclude,orderBy:{id:'asc'},skip:(pagina-1)*30,take:30})]);return {total,pagina,limite:30,itens}}
  async salvarPerfil(e:number,ator:string,d:PerfilDto,id?:string,rev?:number){return this.serial(async tx=>{const c=await tx.cliente.findFirst({where:{empresaId:e,id:d.clienteId},select:clienteSelect});if(!c||(d.ativo&&!c.ativo))throw new BadRequestException('Cliente indisponível.');if(d.tabelaId){const t=await this.tabela(tx,e,d.tabelaId);if(d.ativo&&!t.ativo)throw new BadRequestException('Tabela inativa.')}if(d.vendedorId){const v=await tx.vendedorAtacado.findFirst({where:{empresaId:e,id:d.vendedorId},include:{funcionario:{select:{ativo:true}}}});if(!v||d.ativo&&(!v.ativo||!v.funcionario.ativo))throw new BadRequestException('Vendedor indisponível.');}const anterior=id?await tx.perfilClienteB2B.findFirst({where:{empresaId:e,id}}):null;if(id&&!anterior)throw new NotFoundException('Perfil não encontrado.');if(anterior&&(anterior.revisao!==rev||anterior.clienteId!==d.clienteId))throw new ConflictException('Perfil alterado ou cliente diferente.');const v=anterior?await tx.perfilClienteB2B.update({where:{id:anterior.id},data:{...d,revisao:{increment:1}},include:perfilInclude}):await tx.perfilClienteB2B.create({data:{empresaId:e,...d},include:perfilInclude});await this.audit(tx,e,ator,'PerfilClienteB2B',v.id,'SALVAR_PERFIL_B2B',{anterior,atual:v});return v})}
  async enderecos(e:number,id:string){

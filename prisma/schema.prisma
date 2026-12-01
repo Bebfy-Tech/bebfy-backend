@@ -1753,6 +1753,7 @@ model VendedorAtacado {
  criadoEm DateTime @default(now())
  atualizadoEm DateTime @updatedAt
  clientes PerfilClienteB2B[]
+ metas MetaVendedorAtacado[]
  @@unique([empresaId,id])
  @@unique([empresaId,funcionarioId])
  @@index([empresaId,ativo])
@@ -1862,4 +1863,17 @@ model EnderecoClienteB2B {
  @@unique([empresaId,id])
  @@unique([perfilId,nome])
  @@index([empresaId,perfilId,ativo])
+}
+
+model MetaVendedorAtacado {
+ id String @id @default(uuid())
+ empresaId Int
+ vendedorId String
+ vendedor VendedorAtacado @relation(fields:[empresaId,vendedorId],references:[empresaId,id],onDelete:Restrict)
+ mes String @db.VarChar(7)
+ valor Decimal @db.Decimal(18,2)
+ revisao Int @default(0)
+ criadoEm DateTime @default(now())
+ atualizadoEm DateTime @updatedAt
+ @@unique([empresaId,vendedorId,mes])
 }

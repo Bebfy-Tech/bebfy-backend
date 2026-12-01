@@ -60,6 +60,14 @@ describe('Comercial atacado: API real e isolamento',()=>{
   const vendedor={funcionarioId:a.funcionario.id,ativo:true,comissaoPercentual:3.5,territorio:'Centro'};
   expect((await post('/vendedores',{...vendedor,funcionarioId:b.funcionario.id})).status).toBe(400);
   const vend=await post('/vendedores',vendedor);expect(vend.status,JSON.stringify(vend.body)).toBe(201);
+  const mes='2026-12',vroot='/vendedores/'+vend.body.id;
+  expect((await get(vroot+'/desempenho?mes='+mes,b.h)).status).toBe(404);
+  expect((await patch(vroot+'/meta',{mes,valor:10000,revisao:null})).status).toBe(200);
+  expect((await patch(vroot+'/meta',{mes,valor:20000,revisao:null})).status).toBe(409);
+  const desempenho=await get(vroot+'/desempenho?mes='+mes);
+  expect(desempenho.status,JSON.stringify(desempenho.body)).toBe(200);
+  expect(Number(desempenho.body.meta)).toBe(10000);
+  expect(Number(desempenho.body.comissaoPrevista)).toBe(0);
   const perfil={clienteId:c.id,tabelaId:id,vendedorId:vend.body.id,ativo:true,segmento:'Mercado',contatoCompras:'Comprador',emailCompras:'compras@example.invalid',prazoDias:30,pedidoMinimo:200,enderecoEntrega:'Rua QA',observacao:null};
   expect((await post('/clientes',{...perfil,clienteId:c2.id})).status).toBe(400);
   const cliente=await post('/clientes',perfil);expect(cliente.status,JSON.stringify(cliente.body)).toBe(201);
