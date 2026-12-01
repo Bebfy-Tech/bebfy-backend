@@ -56,6 +56,8 @@ export class PedidosService{
   await this.comercial.audit(tx,e,a,'PedidoAtacado',pedido.id,'CONVERTER_ORCAMENTO',{orcamentoId:id,total:o.total});return pedido;
  })}
  async fichaPedido(tx:Tx,e:number,id:string){const p=await tx.pedidoAtacado.findFirst({where:{empresaId:e,id},include:{itens:{orderBy:{produtoId:'asc'}}}});if(!p)throw new NotFoundException('Pedido não encontrado.');return p}
+ async consultarPedido(e:number,id:string){return this.fichaPedido(this.db,e,id)}
+ async consultarOrcamento(e:number,id:string){return this.fichaOrcamento(this.db,e,id)}
  async listarPedidos(e:number,pagina:number){const where={empresaId:e};const [total,itens]=await this.db.$transaction([this.db.pedidoAtacado.count({where}),this.db.pedidoAtacado.findMany({where,orderBy:[{criadoEm:'desc'},{id:'desc'}],skip:(pagina-1)*20,take:20,include:{_count:{select:{itens:true}}}})]);return {total,pagina,limite:20,itens}}
  async aprovar(e:number,a:string,id:string,d:{revisao:number;depositoId:string;horas:number}){
   return this.comercial.serial(async tx=>{

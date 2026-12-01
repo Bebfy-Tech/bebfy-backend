@@ -13,6 +13,7 @@ export async function protegerTransicaoDepositos(tx:Tx,empresaId:number,antes:bo
   if(await tx.inventarioEstoque.count({where:{empresaId,status:'ABERTO'}})||await tx.caixa.count({where:{empresaId,status:'ABERTO'}}))throw new ConflictException('Feche os caixas e inventários antes de ativar múltiplos depósitos.');
   return;
  }
+ if(await tx.pedidoAtacado.count({where:{empresaId,status:'RESERVADO'}}))throw new ConflictException('Libere as reservas de pedidos antes de desativar a gestão de depósitos.');
  if(await tx.saldoDeposito.count({where:{empresaId,OR:[{avariada:{gt:0}},{quarentena:{gt:0}}]}}))throw new ConflictException('Resolva as avarias e quarentenas antes de desativar múltiplos depósitos.');
  const outros=await tx.deposito.findMany({where:{empresaId,principal:false},select:{id:true,ativo:true}});
  const ids=outros.map(d=>d.id);
