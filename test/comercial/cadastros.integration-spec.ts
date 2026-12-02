@@ -247,6 +247,45 @@ describe('Comercial atacado: API real e isolamento',()=>{
   expect((await saldo()).quantidade).toBe(30);expect((await saldo()).reservada).toBe(0);
   expect((await db.contaReceber.findUniqueOrThrow({where:{id:receber.id}})).status).toBe('PAGO');
   expect(await db.contaReceber.count({where:{empresaId:a.e.id,chaveLancamento:{startsWith:'ATACADO:'}}})).toBe(2);
+  // Exercise real dispatched orders without re-running stock or financial settlement.
+  const root='/atacado/cargas';
+  const fm=await db.funcionario.create({data:{empresaId:a.e.id,nome:'Motorista Carga QA',cpf:'12345678903',cargo:'ENTREGADOR',codigo:3}});
+  const m=ok(await post('/atacado/frota/motoristas',{funcionarioId:fm.id,categoriaCnh:'C',validadeCnh:'2099-12-31',ativo:true,disponivel:true,observacao:null}));
+  const vd={placa:'ABC1D23',descricao:'Caminhão QA',tipo:'CAMINHAO',capacidadeKg:5000,capacidadeLitros:3000,categoriaCnh:'C',licenciamentoAte:'2099-12-31',situacao:'DISPONIVEL',motoristaId:m.id,observacao:null};
+  const v=ok(await post('/atacado/frota/veiculos',vd));
+  const lista=root+'/pedidos-disponiveis?depositoId='+depositoId;
+  expect((await get(root,a.op)).status).toBe(403);
+  expect(ok(await get(lista),200).itens.map((i:any)=>i.id).sort()).toEqual([prazo.pedido.id,vista.pedido.id].sort());
+  const dados={descricao:'Carga QA',depositoId,veiculoId:v.id,motoristaId:m.id,dataProgramada:new Date(Date.now()-10800000).toISOString().slice(0,10),observacao:null,paradas:[{pedidoId:prazo.pedido.id,pesoGramas:100000,volumeLitros:200},{pedidoId:vista.pedido.id,pesoGramas:20000,volumeLitros:50}]};
+  expect((await post(root,{...dados,paradas:[dados.paradas[0],dados.paradas[0]]})).status).toBe(400);
+  expect((await post(root,{...dados,paradas:[{...dados.paradas[0],pesoGramas:5000001}]})).status).toBe(400);
+  expect((await post(root,{...dados,paradas:[{...dados.paradas[0],volumeLitros:null}]})).status).toBe(400);
+  expect((await post(root,{...dados,paradas:[{...dados.paradas[0],pedidoId:expirado.id}]})).status).toBe(409);
+  const c=ok(await post(root,dados));
+  expect(c.pesoGramas).toBe(120000);expect(c.volumeLitros).toBe(250);
+  expect(c.paradas.map((p:any)=>p.pedidoId)).toEqual([prazo.pedido.id,vista.pedido.id]);
+  expect(c.paradas[0].snapshotPedido.enderecoEntrega).toBeTruthy();
+  expect(ok(await get(lista),200).total).toBe(0);
+  expect((await get(root+'/'+c.id,b.h)).status).toBe(404);
+  expect((await post(root,dados)).status).toBe(409);
+  const editado=ok(await patch(root+'/'+c.id,{...dados,paradas:[...dados.paradas].reverse(),revisao:c.revisao}),200);
+  expect(editado.paradas.map((p:any)=>p.pedidoId)).toEqual([vista.pedido.id,prazo.pedido.id]);
+  expect((await patch(root+'/'+c.id,{...dados,revisao:c.revisao})).status).toBe(409);
+  const cancelado=ok(await post(root+'/'+c.id+'/cancelar',{revisao:editado.revisao,motivo:'Remontagem QA'}));
+  expect(cancelado.status).toBe('CANCELADA');expect(cancelado.paradas.every((p:any)=>!p.vinculada)).toBe(true);
+  expect(ok(await get(lista),200).total).toBe(2);
+  const nova=ok(await post(root,dados));
+  const indisponivel=ok(await patch('/atacado/frota/veiculos/'+v.id,{...vd,situacao:'MANUTENCAO',revisao:v.revisao}),200);
+  expect((await post(root+'/'+nova.id+'/iniciar',{revisao:nova.revisao})).status).toBe(409);
+  ok(await patch('/atacado/frota/veiculos/'+v.id,{...vd,revisao:indisponivel.revisao}),200);
+  const viagem=ok(await post(root+'/'+nova.id+'/iniciar',{revisao:nova.revisao}));
+  expect(viagem.status).toBe('EM_ROTA');expect(viagem.iniciadoEm).toBeTruthy();
+  expect((await post(root+'/'+nova.id+'/iniciar',{revisao:viagem.revisao})).status).toBe(409);
+  expect((await post(root+'/'+nova.id+'/cancelar',{revisao:viagem.revisao,motivo:'Não permitido QA'})).status).toBe(409);
+  expect((await patch(root+'/'+nova.id,{...dados,revisao:viagem.revisao})).status).toBe(409);
+  expect((await saldo()).quantidade).toBe(30);expect((await saldo()).reservada).toBe(0);
+  expect(await db.contaReceber.count({where:{empresaId:a.e.id,chaveLancamento:{startsWith:'ATACADO:'}}})).toBe(2);
+
 
  });
 
