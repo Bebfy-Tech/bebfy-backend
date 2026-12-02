@@ -283,6 +283,58 @@ describe('Comercial atacado: API real e isolamento',()=>{
   expect((await post(root+'/'+nova.id+'/iniciar',{revisao:viagem.revisao})).status).toBe(409);
   expect((await post(root+'/'+nova.id+'/cancelar',{revisao:viagem.revisao,motivo:'Não permitido QA'})).status).toBe(409);
   expect((await patch(root+'/'+nova.id,{...dados,revisao:viagem.revisao})).status).toBe(409);
+  // Stage 43: real delivery result and route closure, with no second stock/finance mutation.
+  {
+   const entregas='/atacado/entregas',url=entregas+'/'+viagem.id;
+   const primeira=viagem.paradas[0],segunda=viagem.paradas[1];
+   const resultado=url+'/paradas/'+primeira.id+'/resultado',ocorrencias=url+'/paradas/'+primeira.id+'/ocorrencias';
+   expect((await get(entregas,a.op)).status).toBe(403);
+   expect((await get(url,b.h)).status).toBe(404);
+   expect((await get(entregas+'/'+cancelado.id)).status).toBe(404);
+   const inicial=ok(await get(url),200);
+   expect(inicial.resumo).toEqual({total:2,pendentes:2,entregues:0,frustradas:0,ocorrencias:0});
+   expect(ok(await get(entregas+'?q=ABC1D23'),200).indicadores).toEqual({pendentes:2,entregues:0,frustradas:0});
+   expect((await post(url+'/concluir',{revisao:inicial.revisao})).status).toBe(409);
+   // The fifth login is the assigned driver; the existing second operator becomes
+   // another driver in the disposable tenant to exercise current database authorization.
+   await db.usuario.create({data:{funcionarioId:fm.id,email:randomUUID()+'@bebfy.invalid',senha:await bcrypt.hash(senha,12),permissoes:[]}});
+   const loginMotorista=await request(server).post('/auth/login').set('x-tenant',a.e.slug).send({login:'3',senha});
+   expect(loginMotorista.status,JSON.stringify(loginMotorista.body)).toBe(200);
+   const hMotorista={'x-tenant':a.e.slug,Authorization:'Bearer '+loginMotorista.body.access_token};
+   await db.funcionario.update({where:{id:a.operador.id},data:{cargo:'ENTREGADOR'}});
+   const outroMotorista=await db.motoristaAtacado.create({data:{empresaId:a.e.id,funcionarioId:a.operador.id,categoriaCnh:'C',validadeCnh:new Date('2099-12-31T00:00:00Z'),ativo:true,disponivel:true}});
+   expect(ok(await get(entregas,a.op),200).total).toBe(0);
+   expect((await get(url,a.op)).status).toBe(404);
+   expect(ok(await get(entregas+'?motoristaId='+outroMotorista.id,hMotorista),200).total).toBe(1);
+   expect((await post(resultado,{revisao:primeira.revisao,statusEntrega:'ENTREGUE',recebedor:'Recebedor QA',observacao:null},a.op)).status).toBe(404);
+   expect((await post(url+'/concluir',{revisao:inicial.revisao},hMotorista)).status).toBe(403);
+   expect((await post(resultado,{revisao:primeira.revisao,statusEntrega:'ENTREGUE',recebedor:'',observacao:null},hMotorista)).status).toBe(400);
+   const comOcorrencia=ok(await post(ocorrencias,{revisao:primeira.revisao,tipo:'ATRASO',descricao:'Trânsito durante a rota QA'},hMotorista));
+   expect(comOcorrencia.resumo.ocorrencias).toBe(1);
+   expect(comOcorrencia.paradas[0].ocorrencias[0].criadoPor).toBe(fm.id);
+   const dadoEntrega={revisao:comOcorrencia.paradas[0].revisao,statusEntrega:'ENTREGUE',recebedor:'Recebedor QA',observacao:null};
+   expect((await post(resultado,{...dadoEntrega,revisao:primeira.revisao},hMotorista)).status).toBe(409);
+   const entregue=ok(await post(resultado,dadoEntrega,hMotorista));
+   expect(entregue.paradas[0].entregaPor).toBe(fm.id);
+   expect(entregue.paradas[0].recebedor).toBe('Recebedor QA');
+   expect(entregue.paradas[0].entregaEm).toBeTruthy();
+   expect((await post(resultado,dadoEntrega,hMotorista)).status).toBe(409);
+   expect((await post(url+'/concluir',{revisao:entregue.revisao})).status).toBe(409);
+   const segundaUrl=url+'/paradas/'+segunda.id+'/resultado';
+   expect((await post(segundaUrl,{revisao:segunda.revisao,statusEntrega:'FRUSTRADA',motivo:'RECUSA',observacao:''},hMotorista)).status).toBe(400);
+   const tratada=ok(await post(segundaUrl,{revisao:segunda.revisao,statusEntrega:'FRUSTRADA',motivo:'RECUSA',observacao:'Cliente recusou a mercadoria QA'},hMotorista));
+   expect(tratada.resumo).toEqual({total:2,pendentes:0,entregues:1,frustradas:1,ocorrencias:1});
+   expect((await post(url+'/concluir',{revisao:tratada.revisao},hMotorista)).status).toBe(403);
+   const encerrada=ok(await post(url+'/concluir',{revisao:tratada.revisao}));
+   expect(encerrada.status).toBe('CONCLUIDA');expect(encerrada.concluidoPor).toBe(a.funcionario.id);
+   expect(encerrada.paradas.every((p:any)=>p.vinculada)).toBe(true);
+   expect((await post(ocorrencias,{revisao:encerrada.paradas[0].revisao,tipo:'OUTRO',descricao:'Rota encerrada QA'})).status).toBe(409);
+   expect(ok(await get(entregas+'?status=CONCLUIDA'),200).indicadores).toEqual({pendentes:0,entregues:1,frustradas:1});
+   expect(ok(await get(entregas+'?status=EM_ROTA'),200).total).toBe(0);
+   expect(ok(await get(lista),200).total).toBe(0);
+   expect(await db.movimentacaoEstoque.count({where:{empresaId:a.e.id,produtoId:p.id,tipo:'SAIDA_VENDA',motivo:{in:['Expedição de atacado '+prazo.pedido.id,'Expedição de atacado '+vista.pedido.id]}}})).toBe(2);
+  }
+
   expect((await saldo()).quantidade).toBe(30);expect((await saldo()).reservada).toBe(0);
   expect(await db.contaReceber.count({where:{empresaId:a.e.id,chaveLancamento:{startsWith:'ATACADO:'}}})).toBe(2);
 
