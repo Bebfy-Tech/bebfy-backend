@@ -1852,6 +1852,7 @@ model PedidoAtacado {
  @@index([empresaId,status,reservaAte])
  @@index([empresaId,faseOperacional,status])
  paradasCarga ParadaCargaAtacado[]
+ devolucoes DevolucaoAtacado[]
 }
 model ItemPedidoAtacado {
  id String @id @default(uuid())
@@ -2001,6 +2002,7 @@ model ParadaCargaAtacado {
  ocorrencias OcorrenciaEntregaAtacado[]
  @@unique([empresaId,id])
  @@index([empresaId,statusEntrega])
+ devolucoes DevolucaoAtacado[]
 }
 
 model OcorrenciaEntregaAtacado {
@@ -2013,4 +2015,29 @@ model OcorrenciaEntregaAtacado {
  criadoPor String
  criadoEm DateTime @default(now())
  @@index([empresaId,paradaId,criadoEm])
+}
+
+model DevolucaoAtacado {
+ id String @id @default(uuid())
+ empresaId Int
+ pedidoId String
+ pedido PedidoAtacado @relation(fields:[empresaId,pedidoId],references:[empresaId,id],onDelete:Restrict)
+ paradaId String
+ parada ParadaCargaAtacado @relation(fields:[empresaId,paradaId],references:[empresaId,id],onDelete:Restrict)
+ chaveOperacao String
+ motivo String @db.VarChar(40)
+ observacao String @db.VarChar(500)
+ status String @default("CONFERIDA")
+ linhas Json
+ valor Decimal @db.Decimal(18,2)
+ criadoPor String
+ criadoEm DateTime @default(now())
+ aplicadoPor String?
+ aplicadoEm DateTime?
+ financeiro Json?
+ revisao Int @default(0)
+ @@unique([empresaId,chaveOperacao])
+ @@index([empresaId,pedidoId,status])
+ @@index([empresaId,paradaId])
+ @@index([empresaId,status,criadoEm])
 }
