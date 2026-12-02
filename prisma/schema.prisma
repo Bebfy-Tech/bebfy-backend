@@ -137,6 +137,8 @@ model Empresa {
 
   orcamentosAtacado OrcamentoAtacado[]
   pedidosAtacado PedidoAtacado[]
+  motoristasAtacado MotoristaAtacado[]
+  veiculosAtacado VeiculoAtacado[]
   @@map("empresas")
 }
 
@@ -398,6 +400,7 @@ model Funcionario {
 
   acessosDeposito AcessoDeposito[]
   vendedorAtacado VendedorAtacado?
+  motoristaAtacado MotoristaAtacado?
   @@unique([empresaId,id])
   @@unique([empresaId, cpf])
   @@unique([empresaId, codigo])
@@ -1889,4 +1892,47 @@ model MetaVendedorAtacado {
  criadoEm DateTime @default(now())
  atualizadoEm DateTime @updatedAt
  @@unique([empresaId,vendedorId,mes])
+}
+
+model MotoristaAtacado {
+ id String @id @default(uuid())
+ empresaId Int
+ empresa Empresa @relation(fields:[empresaId],references:[id],onDelete:Restrict)
+ funcionarioId String @unique
+ funcionario Funcionario @relation(fields:[empresaId,funcionarioId],references:[empresaId,id],onDelete:Restrict)
+ categoriaCnh String @db.VarChar(2)
+ validadeCnh DateTime @db.Date
+ disponivel Boolean @default(true)
+ ativo Boolean @default(true)
+ observacao String? @db.VarChar(500)
+ revisao Int @default(0)
+ criadoEm DateTime @default(now())
+ atualizadoEm DateTime @updatedAt
+ veiculos VeiculoAtacado[]
+ @@unique([empresaId,id])
+ @@unique([empresaId,funcionarioId])
+ @@index([empresaId,ativo])
+}
+model VeiculoAtacado {
+ id String @id @default(uuid())
+ empresaId Int
+ empresa Empresa @relation(fields:[empresaId],references:[id],onDelete:Restrict)
+ placa String @db.VarChar(7)
+ descricao String @db.VarChar(120)
+ tipo String @db.VarChar(20)
+ capacidadeKg Int
+ capacidadeLitros Int?
+ categoriaCnh String @db.VarChar(2)
+ licenciamentoAte DateTime @db.Date
+ situacao String @default("DISPONIVEL")
+ motoristaId String?
+ motorista MotoristaAtacado? @relation(fields:[empresaId,motoristaId],references:[empresaId,id],onDelete:Restrict)
+ observacao String? @db.VarChar(500)
+ revisao Int @default(0)
+ criadoEm DateTime @default(now())
+ atualizadoEm DateTime @updatedAt
+ @@unique([empresaId,id])
+ @@unique([empresaId,placa])
+ @@index([empresaId,situacao])
+ @@index([empresaId,motoristaId])
 }
