@@ -4,6 +4,9 @@ import {PrismaService} from '../core/prisma/prisma.service';
 import {ComercialService} from './comercial.service';
 import {consultarModulos} from '../common/modulos/plano-modulos';
 import {lockEmpresaDepositos} from '../saas/depositos-entitlement';
+import {travarProduto} from '../produtos/lotes/rastreabilidade';
+import {definirDepositoOperacao} from '../produtos/depositos/operacao-deposito';
+import {aplicarCasco} from '../produtos/vasilhames/saldos';
 import {diaComercial} from './precos-regras';
 import {conferirDevolucao,calcularValorDevolucao} from './devolucao-atacado-regras';
 import type {DevolucaoDto,LinhaExpedida,LinhaConferida} from './devolucao-atacado-regras';
@@ -92,6 +95,84 @@ export class DevolucaoAtacadoService{
    const devolvida=await tx.devolucaoAtacado.create({data:{empresaId:e,pedidoId:p.pedidoId,paradaId:p.id,chaveOperacao:d.chaveOperacao,motivo:d.motivo,observacao:d.observacao,linhas:json(linhas),valor,criadoPor:a}});
    await this.comercial.audit(tx,e,a,'DevolucaoAtacado',devolvida.id,'CONFERIR_DEVOLUCAO',{pedidoId:p.pedidoId,linhas,valor});
    return devolvida;
+  });
+ }
+ async aplicar(e:number,a:string,id:string,rev:number){
+  return this.comercial.serial(async tx=>{
+   await lockEmpresaDepositos(tx,e);
+   const d=await tx.devolucaoAtacado.findFirst({where:{empresaId:e,id}});
+   if(!d)throw new NotFoundException('Devolução não encontrada.');
+   const {p,gestor}=await this.parada(tx,e,a,d.paradaId);
+   if(!gestor)throw new ForbiddenException('Aprovação restrita a gestores.');
+   if(d.status==='APLICADA'&&d.revisao===rev+1)return d;
+   if(d.status!=='CONFERIDA'||d.revisao!==rev)throw new ConflictException('Conferência alterada ou já processada.');
+   const dep=p.pedido.depositoId!;
+   await tx.$queryRaw`SELECT "id" FROM "Deposito" WHERE "empresaId"=${e} AND "id"=${dep} FOR UPDATE`;
+   if(!await tx.deposito.findFirst({where:{empresaId:e,id:dep,ativo:true}}))throw new ConflictException('Depósito original inativo.');
+   const anteriores=(await this.anteriores(tx,e,p.pedidoId)).filter(x=>x.status==='APLICADA');
+   const usadas=anteriores.flatMap(x=>x.linhas as unknown as LinhaConferida[]);
+   const expedidas=this.expedidas(p);
+   const hoje=diaComercial().toISOString().slice(0,10);
+   const linhas=conferirDevolucao(expedidas,usadas,d.linhas as unknown as LinhaConferida[],hoje);
+   const valor=calcularValorDevolucao(expedidas,usadas,linhas);
+   if(!valor.eq(d.valor))throw new ConflictException('Valor de devolução alterado. Refaça a conferência.');
+   const produtos=[...new Set(linhas.map(l=>l.produtoId))].sort((a,b)=>a-b);
+   for(const produtoId of produtos)await travarProduto(tx,e,produtoId);
+   const clienteId=p.pedido.perfil.clienteId;
+   await tx.cliente.updateMany({where:{empresaId:e,id:clienteId},data:{saldoDevedor:{increment:0}}});
+   const chaveConta='ATACADO:'+p.pedidoId;
+   await tx.$queryRaw`SELECT "id" FROM "ContaReceber" WHERE "empresaId"=${e} AND "chaveLancamento"=${chaveConta} FOR UPDATE`;
+   const conta=await tx.contaReceber.findFirst({where:{empresaId:e,chaveLancamento:chaveConta,clienteId}});
+   if(!conta||conta.status==='CANCELADO'||conta.valorBaixado.lt(0)||conta.valorBaixado.gt(conta.valor))throw new ConflictException('Título original inconsistente. Confira o financeiro.');
+   const baixas=await tx.baixaFinanceira.findMany({where:{contaReceberId:conta.id}});
+   const somar=(campo:'principal'|'juros'|'multa'|'desconto')=>baixas.reduce((s,b)=>s.plus(b[campo]),new Prisma.Decimal(0));
+   if(!somar('principal').eq(conta.valorBaixado)||!somar('juros').isZero()||!somar('multa').isZero()||!somar('desconto').isZero())throw new ConflictException('Recebimento com juros, multa, desconto ou saldo divergente. Regularize o financeiro antes da devolução.');
+   const devolvido=anteriores.reduce((s,x)=>s.plus(x.valor),new Prisma.Decimal(0));
+   if(devolvido.plus(valor).gt(p.pedido.total))throw new ConflictException('Valor superior ao pedido original.');
+   const reducoes=anteriores.reduce((s,x)=>s.plus(String((x.financeiro as {reduzido?:string})?.reduzido??'0')),new Prisma.Decimal(0));
+   if(!conta.valor.eq(p.pedido.total.minus(reducoes)))throw new ConflictException('Valor do título diverge do histórico de devoluções.');
+   const aberto=conta.valor.minus(conta.valorBaixado);
+   const reduzido=Prisma.Decimal.min(aberto,valor),reembolso=valor.minus(reduzido),novoValor=conta.valor.minus(reduzido);
+   const financeiro={contaId:conta.id,valorAnterior:conta.valor.toString(),valorBaixado:conta.valorBaixado.toString(),valorAtual:novoValor.toString(),reduzido:reduzido.toString(),reembolso:reembolso.toString(),contaPagarId:null as string|null};
+   if(reduzido.gt(0)){
+    const r=await tx.contaReceber.updateMany({where:{empresaId:e,id:conta.id,valor:conta.valor,valorBaixado:conta.valorBaixado,status:conta.status},data:{valor:novoValor,status:novoValor.isZero()?'CANCELADO':novoValor.eq(conta.valorBaixado)?'PAGO':'PENDENTE',dataRecebimento:novoValor.gt(0)&&novoValor.eq(conta.valorBaixado)?conta.dataRecebimento??new Date():null}});
+    if(r.count!==1)throw new ConflictException('Recebimento alterado.');
+   }
+   if(reembolso.gt(0)){
+    const saldoPago=conta.valorBaixado.minus(anteriores.reduce((s,x)=>s.plus(String((x.financeiro as {reembolso?:string})?.reembolso??'0')),new Prisma.Decimal(0)));
+    if(reembolso.gt(saldoPago))throw new ConflictException('Reembolso superior ao principal recebido.');
+    const pagar=await tx.contaPagar.create({data:{empresaId:e,descricao:'Reembolso devolução atacado '+d.id,categoria:'DEVOLUCAO_ATACADO',valor:reembolso,dataVencimento:diaComercial(),chaveLancamento:'DEVOLUCAO_ATACADO:'+d.id,observacao:'Reembolso manual pendente ao cliente '+clienteId+'; pedido '+p.pedidoId}});
+    financeiro.contaPagarId=pagar.id;
+   }
+   await definirDepositoOperacao(tx,dep);
+   const movimentacoes=[];
+   for(const produtoId of produtos){
+    const ls=linhas.filter(l=>l.produtoId===produtoId);
+    const produto=await tx.produto.findFirst({where:{empresaId:e,id:produtoId}});
+    if(!produto)throw new ConflictException('Produto original indisponível.');
+    if(!produto.ativo&&ls.some(l=>l.destino==='DISPONIVEL'))throw new ConflictException('Produto inativo deve retornar bloqueado.');
+    const quantidade=ls.reduce((s,l)=>s+l.quantidade,0),avariada=ls.filter(l=>l.destino==='AVARIA').reduce((s,l)=>s+l.quantidade,0),quarentena=ls.filter(l=>l.destino==='QUARENTENA').reduce((s,l)=>s+l.quantidade,0);
+    if(produto.estoqueAtual+quantidade>2147483647)throw new ConflictException('Limite de estoque excedido.');
+    await tx.produto.updateMany({where:{empresaId:e,id:produtoId},data:{estoqueAtual:{increment:quantidade}}});
+    const onde={empresaId:e,depositoId:dep,produtoId};
+    const saldo=await tx.saldoDeposito.updateMany({where:onde,data:{avariada:{increment:avariada},quarentena:{increment:quarentena}}});
+    if(saldo.count!==1)throw new ConflictException('Saldo do depósito inconsistente.');
+    const lotesMovimentados=[];
+    for(const l of ls){
+     if(l.loteId===null)continue;
+     const lote=await tx.loteProduto.findFirst({where:{...onde,id:l.loteId}});
+     if(!lote||lote.numeroLote!==l.numeroLote||(lote.dataVencimento?.toISOString()??null)!==l.dataVencimento)throw new ConflictException('Lote original não encontrado ou alterado. Regularize a rastreabilidade.');
+     await tx.loteProduto.update({where:{id:lote.id},data:{quantidade:{increment:l.quantidade},avariada:{increment:l.destino==='AVARIA'?l.quantidade:0},quarentena:{increment:l.destino==='QUARENTENA'?l.quantidade:0}}});
+     lotesMovimentados.push({loteId:lote.id,numeroLote:l.numeroLote,dataVencimento:l.dataVencimento,quantidade:l.quantidade,destino:l.destino});
+    }
+    const mov=await tx.movimentacaoEstoque.create({data:{...onde,tipo:'AJUSTE_ENTRADA',quantidade,motivo:'Devolução de atacado '+d.id,observacao:d.observacao,lotesMovimentados:json(lotesMovimentados)}});
+    movimentacoes.push(mov.id);
+    const casco=await tx.movimentacaoCasco.findFirst({where:{empresaId:e,clienteId,produtoId,chaveOperacao:'ATACADO:'+p.pedidoId+':'+produtoId,origem:'VENDA'}});
+    if(casco)await aplicarCasco(tx,e,clienteId,{tipoVasilhameId:casco.tipoVasilhameId,produtoId,quantidade:-quantidade,origem:'ESTORNO',observacao:'Devolução atacado '+d.id,chaveOperacao:'DEVOLUCAO_ATACADO:'+d.id+':'+produtoId});
+   }
+   const atual=await tx.devolucaoAtacado.update({where:{id},data:{status:'APLICADA',aplicadoPor:a,aplicadoEm:new Date(),financeiro:json(financeiro),revisao:{increment:1}}});
+   await this.comercial.audit(tx,e,a,'DevolucaoAtacado',id,'APLICAR_DEVOLUCAO',{pedidoId:p.pedidoId,depositoId:dep,linhas,financeiro,movimentacoes});
+   return atual;
   });
  }
  async cancelar(e:number,a:string,id:string,rev:number,motivo:string){
