@@ -1,5 +1,5 @@
 import 'reflect-metadata';
-import {afterAll,beforeAll,describe,expect,it} from 'vitest';
+import {afterAll,afterEach,beforeAll,beforeEach,describe,expect,it} from 'vitest';
 import {randomUUID} from 'node:crypto';
 import {existsSync} from 'node:fs';
 import {resolve} from 'node:path';
@@ -22,8 +22,12 @@ describe('Comercial atacado: API real e isolamento',()=>{
   async function login(codigo:string){const r=await request(app.getHttpServer()).post('/auth/login').set('x-tenant',slug).send({login:codigo,senha});expect(r.status,JSON.stringify(r.body)).toBe(200);return {'x-tenant':slug,Authorization:'Bearer '+r.body.access_token}}
   return {e,funcionario,operador,h:await login('1'),op:await login('2')};
  }
- beforeAll(async()=>{await db.$connect();const m=await Test.createTestingModule({imports:[AppModule]}).compile();app=m.createNestApplication();app.useGlobalPipes(new ValidationPipe({whitelist:true,forbidNonWhitelisted:true,transform:true}));await app.init()});
- afterAll(async()=>{if(app)await app.close();await db.$disconnect()});
+ // Each independent scenario owns its Nest application and in-memory throttling
+ // window. Keep the real guards and login rate limits intact in every scenario.
+ beforeAll(async()=>{await db.$connect()});
+ beforeEach(async()=>{const m=await Test.createTestingModule({imports:[AppModule]}).compile();app=m.createNestApplication();app.useGlobalPipes(new ValidationPipe({whitelist:true,forbidNonWhitelisted:true,transform:true}));await app.init()});
+ afterEach(async()=>{if(app)await app.close()});
+ afterAll(async()=>{await db.$disconnect()});
  it('bloqueia módulo desligado, aplica volume e embalagem, audita reajuste e protege vínculos',async()=>{
   const a=await tenant(),b=await tenant(),server=app.getHttpServer();
   const get=(url:string,h=a.h)=>request(server).get(base+url).set(h);
