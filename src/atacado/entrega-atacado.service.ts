@@ -31,9 +31,15 @@ export class EntregaAtacadoService{
  }
  async listar(e:number,a:string,f:FiltrosEntregas){
   const acesso=await this.acesso(this.db,e,a),where=this.filtro(e,acesso,f);
-  const [total,itens,grupos]=await this.db.$transaction([this.db.cargaAtacado.count({where}),this.db.cargaAtacado.findMany({where,include,orderBy:[{dataProgramada:'desc'},{iniciadoEm:'desc'},{id:'asc'}],skip:(f.pagina-1)*30,take:30}),this.db.paradaCargaAtacado.groupBy({by:['statusEntrega'],where:{empresaId:e,vinculada:true,carga:where},_count:{_all:true}})]);
-  const n=(s:string)=>grupos.find(g=>g.statusEntrega===s)?._count._all??0;
-  return {total,pagina:f.pagina,limite:30,itens:itens.map(resumir),indicadores:{pendentes:n('PENDENTE'),entregues:n('ENTREGUE'),frustradas:n('FRUSTRADA')}};
+  const paradas:Prisma.ParadaCargaAtacadoWhereInput={empresaId:e,vinculada:true,carga:where};
+  const [total,itens,pendentes,entregues,frustradas]=await this.db.$transaction([
+   this.db.cargaAtacado.count({where}),
+   this.db.cargaAtacado.findMany({where,include,orderBy:[{dataProgramada:'desc'},{iniciadoEm:'desc'},{id:'asc'}],skip:(f.pagina-1)*30,take:30}),
+   this.db.paradaCargaAtacado.count({where:{...paradas,statusEntrega:'PENDENTE'}}),
+   this.db.paradaCargaAtacado.count({where:{...paradas,statusEntrega:'ENTREGUE'}}),
+   this.db.paradaCargaAtacado.count({where:{...paradas,statusEntrega:'FRUSTRADA'}})
+  ],{isolationLevel:Prisma.TransactionIsolationLevel.RepeatableRead});
+  return {total,pagina:f.pagina,limite:30,itens:itens.map(resumir),indicadores:{pendentes,entregues,frustradas}};
  }
  async consultar(e:number,a:string,id:string){const {c}=await this.ficha(this.db,e,id,a);return resumir(c)}
  async registrar(e:number,a:string,id:string,paradaId:string,d:EntregaDto){
