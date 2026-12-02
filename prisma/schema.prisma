@@ -140,6 +140,7 @@ model Empresa {
   motoristasAtacado MotoristaAtacado[]
   veiculosAtacado VeiculoAtacado[]
   @@map("empresas")
+ cargasAtacado CargaAtacado[]
 }
 
 model OperacaoIdempotente {
@@ -1599,6 +1600,7 @@ model Deposito {
  @@unique([empresaId,id])
  @@unique([empresaId,codigo])
  @@index([empresaId,ativo])
+ cargasAtacado CargaAtacado[]
 }
 model SaldoDeposito {
  empresaId Int
@@ -1849,6 +1851,7 @@ model PedidoAtacado {
  @@index([empresaId,perfilId,status])
  @@index([empresaId,status,reservaAte])
  @@index([empresaId,faseOperacional,status])
+ paradasCarga ParadaCargaAtacado[]
 }
 model ItemPedidoAtacado {
  id String @id @default(uuid())
@@ -1912,6 +1915,7 @@ model MotoristaAtacado {
  @@unique([empresaId,id])
  @@unique([empresaId,funcionarioId])
  @@index([empresaId,ativo])
+ cargas CargaAtacado[]
 }
 model VeiculoAtacado {
  id String @id @default(uuid())
@@ -1935,4 +1939,54 @@ model VeiculoAtacado {
  @@unique([empresaId,placa])
  @@index([empresaId,situacao])
  @@index([empresaId,motoristaId])
+ cargas CargaAtacado[]
+}
+
+model CargaAtacado {
+ id String @id @default(uuid())
+ empresaId Int
+ empresa Empresa @relation(fields:[empresaId],references:[id],onDelete:Restrict)
+ depositoId String
+ deposito Deposito @relation(fields:[empresaId,depositoId],references:[empresaId,id],onDelete:Restrict)
+ veiculoId String
+ veiculo VeiculoAtacado @relation(fields:[empresaId,veiculoId],references:[empresaId,id],onDelete:Restrict)
+ motoristaId String
+ motorista MotoristaAtacado @relation(fields:[empresaId,motoristaId],references:[empresaId,id],onDelete:Restrict)
+ descricao String @db.VarChar(120)
+ dataProgramada DateTime @db.Date
+ status String @default("PLANEJADA")
+ pesoGramas Int
+ volumeLitros Int?
+ snapshotFrota Json
+ observacao String? @db.VarChar(500)
+ motivoCancelamento String? @db.VarChar(500)
+ criadoPor String
+ iniciadoPor String?
+ iniciadoEm DateTime?
+ canceladoPor String?
+ canceladoEm DateTime?
+ revisao Int @default(0)
+ criadoEm DateTime @default(now())
+ atualizadoEm DateTime @updatedAt
+ paradas ParadaCargaAtacado[]
+ @@unique([empresaId,id])
+ @@index([empresaId,status,dataProgramada])
+ @@index([empresaId,veiculoId,status])
+ @@index([empresaId,motoristaId,status])
+}
+model ParadaCargaAtacado {
+ id String @id @default(uuid())
+ empresaId Int
+ cargaId String
+ carga CargaAtacado @relation(fields:[empresaId,cargaId],references:[empresaId,id],onDelete:Restrict)
+ pedidoId String
+ pedido PedidoAtacado @relation(fields:[empresaId,pedidoId],references:[empresaId,id],onDelete:Restrict)
+ ordem Int
+ pesoGramas Int
+ volumeLitros Int?
+ snapshotPedido Json
+ vinculada Boolean @default(true)
+ @@unique([cargaId,ordem])
+ @@unique([cargaId,pedidoId])
+ @@index([empresaId,pedidoId])
 }
