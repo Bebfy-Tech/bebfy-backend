@@ -10,7 +10,7 @@ export const entregaDto=z.discriminatedUnion('statusEntrega',[
 ]);
 export const ocorrenciaDto=z.object({revisao,tipo:z.enum(tiposOcorrencia),descricao:z.string().trim().min(3).max(500)}).strict();
 export const concluirRotaDto=z.object({revisao}).strict();
-export const filtrosEntregas=z.object({pagina:z.coerce.number().int().min(1).max(100000).default(1),q:z.string().trim().max(120).default(''),status:z.enum(['EM_ROTA','CONCLUIDA']).optional(),motoristaId:id.optional(),veiculoId:id.optional(),clienteId:z.coerce.number().int().positive().optional()}).strict();
+export const filtrosEntregas=z.object({pagina:z.coerce.number().int().min(1).max(100000).default(1),q:z.string().trim().max(120).default(''),status:z.enum(['EM_ROTA','CONCLUIDA']).optional(),motoristaId:id.optional(),veiculoId:id.optional(),clienteId:id.optional()}).strict();
 export type EntregaDto=z.infer<typeof entregaDto>;
 export type OcorrenciaDto=z.infer<typeof ocorrenciaDto>;
 export type FiltrosEntregas=z.infer<typeof filtrosEntregas>;
