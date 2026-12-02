@@ -9,5 +9,7 @@ import {OperacaoAtacadoController} from './operacao.controller';
 import {OperacaoAtacadoService} from './operacao.service';
 import {FrotaAtacadoController} from './frota.controller';
 import {FrotaAtacadoService} from './frota.service';
-@Module({imports:[PrismaModule],controllers:[ComercialController,PedidosController,OperacaoAtacadoController,FrotaAtacadoController],providers:[ComercialService,PedidosService,ReservasExpiracaoService,OperacaoAtacadoService,FrotaAtacadoService],exports:[ComercialService]})
+import {CargaAtacadoService} from './carga.service';
+import {CargaAtacadoController} from './carga.controller';
+@Module({imports:[PrismaModule],controllers:[ComercialController,PedidosController,OperacaoAtacadoController,FrotaAtacadoController,CargaAtacadoController],providers:[ComercialService,PedidosService,ReservasExpiracaoService,OperacaoAtacadoService,FrotaAtacadoService,CargaAtacadoService],exports:[ComercialService]})
 export class ComercialModule {}
