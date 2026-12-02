@@ -1973,6 +1973,8 @@ model CargaAtacado {
  @@index([empresaId,status,dataProgramada])
  @@index([empresaId,veiculoId,status])
  @@index([empresaId,motoristaId,status])
+ concluidoEm DateTime?
+ concluidoPor String?
 }
 model ParadaCargaAtacado {
  id String @id @default(uuid())
@@ -1989,4 +1991,26 @@ model ParadaCargaAtacado {
  @@unique([cargaId,ordem])
  @@unique([cargaId,pedidoId])
  @@index([empresaId,pedidoId])
+ statusEntrega String @default("PENDENTE")
+ entregaEm DateTime?
+ entregaPor String?
+ recebedor String? @db.VarChar(120)
+ motivoFrustrada String? @db.VarChar(40)
+ observacaoEntrega String? @db.VarChar(500)
+ revisao Int @default(0)
+ ocorrencias OcorrenciaEntregaAtacado[]
+ @@unique([empresaId,id])
+ @@index([empresaId,statusEntrega])
+}
+
+model OcorrenciaEntregaAtacado {
+ id String @id @default(uuid())
+ empresaId Int
+ paradaId String
+ parada ParadaCargaAtacado @relation(fields:[empresaId,paradaId],references:[empresaId,id],onDelete:Restrict)
+ tipo String @db.VarChar(40)
+ descricao String @db.VarChar(500)
+ criadoPor String
+ criadoEm DateTime @default(now())
+ @@index([empresaId,paradaId,criadoEm])
 }
