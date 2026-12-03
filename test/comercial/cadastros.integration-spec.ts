@@ -338,6 +338,68 @@ describe('Comercial atacado: API real e isolamento',()=>{
   expect((await saldo()).quantidade).toBe(30);expect((await saldo()).reservada).toBe(0);
   expect(await db.contaReceber.count({where:{empresaId:a.e.id,chaveLancamento:{startsWith:'ATACADO:'}}})).toBe(2);
 
+  // Stage 44: actual stock and financial effects, idempotency, tenant and warehouse permissions.
+  {
+   const url='/atacado/devolucoes';
+   const paradas=ok(await get(url),200).itens;
+   expect(paradas.length).toBe(2);
+   expect(ok(await get(url,b.h),200).total).toBe(0);
+   expect((await get(url,a.op)).status).toBe(403);
+   const pd=paradas.find((x:any)=>x.pedidoId===prazo.pedido.id);
+   const pv=paradas.find((x:any)=>x.pedidoId===vista.pedido.id);
+   expect((await get(url+'/paradas/'+pd.id,b.h)).status).toBe(404);
+   await db.funcionario.update({where:{id:a.operador.id},data:{cargo:'ESTOQUISTA'}});
+   const detalhe=ok(await get(url+'/paradas/'+pd.id,a.op),200);
+   expect(detalhe.gestor).toBe(false);
+   expect(detalhe.linhas.reduce((s:number,l:any)=>s+l.disponivel,0)).toBe(60);
+   const l=detalhe.linhas.find((x:any)=>x.loteId===loteValido.id);
+   const linha={itemId:l.itemId,loteId:l.loteId,quantidade:2,destino:'DISPONIVEL'};
+   const d={paradaId:pd.id,chaveOperacao:randomUUID(),motivo:'ACORDO_COMERCIAL',observacao:'Retorno físico QA',linhas:[linha,{...linha,quantidade:1,destino:'AVARIA'}]};
+   expect((await post(url,d,b.h)).status).toBe(404);
+   expect((await post(url,{...d,linhas:[{...linha,quantidade:31}]})).status).toBe(409);
+   expect((await post(url,{...d,linhas:[{...linha,loteId:999999999}]})).status).toBe(400);
+   const conferencia=ok(await post(url,d,a.op));
+   expect(conferencia.status).toBe('CONFERIDA');expect(Number(conferencia.valor)).toBe(30);
+   expect(ok(await post(url,d,a.op)).id).toBe(conferencia.id);
+   expect((await post(url,{...d,observacao:'Dados alterados QA'},a.op)).status).toBe(409);
+   expect((await post(url,{...d,chaveOperacao:randomUUID()},a.op)).status).toBe(409);
+   expect((await saldo()).quantidade).toBe(30);
+   expect(Number((await contaPrazo())!.valor)).toBe(600);
+   expect((await post(url+'/'+conferencia.id+'/aplicar',{revisao:0},a.op)).status).toBe(403);
+   expect((await post(url+'/'+conferencia.id+'/aplicar',{revisao:0},b.h)).status).toBe(404);
+   const aplicada=ok(await post(url+'/'+conferencia.id+'/aplicar',{revisao:0}));
+   expect(aplicada.status).toBe('APLICADA');expect(Number(aplicada.financeiro.reduzido)).toBe(30);
+   expect(ok(await post(url+'/'+conferencia.id+'/aplicar',{revisao:0})).id).toBe(aplicada.id);
+   expect((await saldo()).quantidade).toBe(33);expect((await saldo()).avariada).toBe(1);
+   expect((await saldo()).reservada).toBe(0);
+   const lote=await db.loteProduto.findUniqueOrThrow({where:{id:loteValido.id}});
+   expect(lote.quantidade).toBe(3);expect(lote.avariada).toBe(1);
+   expect(Number((await contaPrazo())!.valor)).toBe(570);
+   expect(await db.movimentacaoEstoque.count({where:{empresaId:a.e.id,motivo:'Devolução de atacado '+aplicada.id}})).toBe(1);
+   const restante=ok(await get(url+'/paradas/'+pd.id),200);
+   expect(restante.linhas.reduce((s:number,x:any)=>s+x.disponivel,0)).toBe(57);
+   const total={...d,chaveOperacao:randomUUID(),linhas:restante.linhas.filter((x:any)=>x.disponivel>0).map((x:any)=>({itemId:x.itemId,loteId:x.loteId,quantidade:x.disponivel,destino:'DISPONIVEL'}))};
+   const cancelada=ok(await post(url,total));
+   expect(ok(await post(url+'/'+cancelada.id+'/cancelar',{revisao:0,motivo:'Recontagem física QA'})).status).toBe('CANCELADA');
+   expect((await post(url+'/'+cancelada.id+'/aplicar',{revisao:0})).status).toBe(409);
+   const final=ok(await post(url,{...total,chaveOperacao:randomUUID()}));
+   expect(Number(final.valor)).toBe(570);
+   ok(await post(url+'/'+final.id+'/aplicar',{revisao:0}));
+   expect((await contaPrazo())!.status).toBe('CANCELADO');
+   expect(Number((await contaPrazo())!.valor)).toBe(0);
+   const fracasso=ok(await get(url+'/paradas/'+pv.id),200);
+   const retorno=ok(await post(url,{paradaId:pv.id,chaveOperacao:randomUUID(),motivo:'ENTREGA_FRUSTRADA',observacao:'Mercadoria recusada recebida fisicamente QA',linhas:fracasso.linhas.map((x:any)=>({itemId:x.itemId,loteId:x.loteId,quantidade:x.disponivel,destino:'QUARENTENA'}))}));
+   const reembolsada=ok(await post(url+'/'+retorno.id+'/aplicar',{revisao:0}));
+   expect(Number(reembolsada.financeiro.reembolso)).toBe(100);
+   const pagar=await db.contaPagar.findUniqueOrThrow({where:{id:reembolsada.financeiro.contaPagarId}});
+   expect(pagar.status).toBe('PENDENTE');expect(Number(pagar.valor)).toBe(100);
+   expect((await patch('/financeiro/contas-pagar/'+pagar.id+'/cancelar',{})).status).toBe(409);
+   expect((await saldo()).quantidade).toBe(100);expect((await saldo()).avariada).toBe(1);expect((await saldo()).quarentena).toBe(10);expect((await saldo()).reservada).toBe(0);
+   expect((await db.produto.findUniqueOrThrow({where:{id:p.id}})).estoqueAtual).toBe(100);
+   expect((await db.contaReceber.findUniqueOrThrow({where:{id:receber.id}})).status).toBe('PAGO');
+   expect(ok(await get(url+'/paradas/'+pv.id),200).linhas.every((x:any)=>x.disponivel===0)).toBe(true);
+   expect(ok(await get(lista),200).total).toBe(0);
+  }
 
  });
 
