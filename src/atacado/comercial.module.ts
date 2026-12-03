@@ -13,5 +13,7 @@ import {CargaAtacadoService} from './carga.service';
 import {CargaAtacadoController} from './carga.controller';
 import {EntregaAtacadoService} from './entrega-atacado.service';
 import {EntregaAtacadoController} from './entrega-atacado.controller';
-@Module({imports:[PrismaModule],controllers:[ComercialController,PedidosController,OperacaoAtacadoController,FrotaAtacadoController,CargaAtacadoController,EntregaAtacadoController],providers:[ComercialService,PedidosService,ReservasExpiracaoService,OperacaoAtacadoService,FrotaAtacadoService,CargaAtacadoService,EntregaAtacadoService],exports:[ComercialService]})
+import {DevolucaoAtacadoService} from './devolucao-atacado.service';
+import {DevolucaoAtacadoController} from './devolucao-atacado.controller';
+@Module({imports:[PrismaModule],controllers:[ComercialController,PedidosController,OperacaoAtacadoController,FrotaAtacadoController,CargaAtacadoController,EntregaAtacadoController,DevolucaoAtacadoController],providers:[ComercialService,PedidosService,ReservasExpiracaoService,OperacaoAtacadoService,FrotaAtacadoService,CargaAtacadoService,EntregaAtacadoService,DevolucaoAtacadoService],exports:[ComercialService]})
 export class ComercialModule {}

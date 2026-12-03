@@ -17,7 +17,7 @@ export class FinanceiroService {
   if(!c)throw new NotFoundException('Conta inexistente nesta empresa.');return c;
  }
  private async atualizar(tx:Tx,empresaId:number,tipo:TipoConta,c:Awaited<ReturnType<FinanceiroService['conta']>>,valorBaixado:Prisma.Decimal,status:StatusConta){
-  const where={id:c.id,empresaId,status:c.status,valorBaixado:c.valorBaixado};
+  const where={id:c.id,empresaId,status:c.status,valor:c.valor,valorBaixado:c.valorBaixado};
   const base={valorBaixado,status};
   const r=tipo==='pagar'?await tx.contaPagar.updateMany({where,data:{...base,dataPagamento:status==='PAGO'?new Date():null}}):await tx.contaReceber.updateMany({where,data:{...base,dataRecebimento:status==='PAGO'?new Date():null}});
   if(r.count!==1)throw new ConflictException('Conta alterada. Atualize e confira o histórico.');
@@ -67,7 +67,7 @@ export class FinanceiroService {
   return this.prisma.$transaction(async tx=>{
    const c=await this.conta(tx,empresaId,tipo,id);
    if(c.status!=='PENDENTE')throw new BadRequestException('Conta não pendente.');
-   if(status==='CANCELADO'){if(tipo==='receber'&&c.chaveLancamento?.startsWith('ATACADO:')){
+   if(status==='CANCELADO'){if(tipo==='pagar'&&c.chaveLancamento?.startsWith('DEVOLUCAO_ATACADO:'))throw new ConflictException('Reembolso vinculado à devolução. Regularize pelo fluxo comercial.');if(tipo==='receber'&&c.chaveLancamento?.startsWith('ATACADO:')){
     await tx.$queryRaw`SELECT "id" FROM "ContaReceber" WHERE "id"=${id} AND "empresaId"=${empresaId} FOR UPDATE`;
     if(await tx.pedidoAtacado.findFirst({where:{empresaId,id:c.chaveLancamento.slice(8),status:'EXPEDIDO'}}))throw new ConflictException('Título vinculado a pedido expedido. Utilize a devolução comercial.');
    }if(!c.valorBaixado.isZero())throw new BadRequestException('Estorne as baixas antes de cancelar.');await this.atualizar(tx,empresaId,tipo,c,dec(0),'CANCELADO');return this.conta(tx,empresaId,tipo,id);}
@@ -78,6 +78,10 @@ export class FinanceiroService {
   if(!motivo.trim())throw new BadRequestException('Informe o motivo.');
   return this.prisma.$transaction(async tx=>{
    const c=await this.conta(tx,empresaId,tipo,id),link=tipo==='pagar'?{contaPagarId:id}:{contaReceberId:id};
+   if(tipo==='receber'&&c.chaveLancamento?.startsWith('ATACADO:')){
+    await tx.$queryRaw`SELECT "id" FROM "ContaReceber" WHERE "id"=${id} AND "empresaId"=${empresaId} FOR UPDATE`;
+    if(await tx.devolucaoAtacado.count({where:{empresaId,pedidoId:c.chaveLancamento.slice(8),status:'APLICADA'}}))throw new ConflictException('Recebimento já conciliado com devolução. Regularize a devolução antes de estornar.');
+   }
    const b=await tx.baixaFinanceira.findFirst({where:{id:baixaId,...link,estornoDeId:null}});
    if(!b||c.status==='CANCELADO'||await tx.baixaFinanceira.findUnique({where:{estornoDeId:baixaId}}))throw new BadRequestException('Baixa inexistente ou já estornada.');
    const novo=c.valorBaixado.minus(b.principal);if(novo.lt(0))throw new BadRequestException('Saldo inconsistente.');
