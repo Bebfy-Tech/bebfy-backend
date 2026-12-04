@@ -1,4 +1,4 @@
-import { Controller, Post, Get, Patch, Param, Body, UseGuards, ParseIntPipe } from '@nestjs/common';
+import { Controller, Post, Get, Patch, Param, Body, UseGuards, ParseIntPipe, Query, BadRequestException } from '@nestjs/common';
 import { VasilhamesService } from './vasilhames.service';
 import { CriarMovimentacaoCascoDto } from './dto/criar-movimentacao-casco.dto';
 import { ExigirPermissao, PermissoesGuard } from '../../common/guards/permissoes.guard';
@@ -8,6 +8,7 @@ import { TenantGuard } from '../../common/guards/tenant.guard';
 import { CurrentEmpresa } from '../../core/auth/decorators/current-empresa.decorator';
 
 import { IsInt, IsString, MaxLength, Min } from 'class-validator';
+import {RetornaveisGerencialService,filtrosRetornaveis} from './retornaveis-gerencial.service';
 class CriarTipoDto { @IsString() @MaxLength(120) nome:string; }
 class AssociarTipoDto { @IsInt() @Min(1) tipoVasilhameId:number; }
 
@@ -15,8 +16,20 @@ class AssociarTipoDto { @IsInt() @Min(1) tipoVasilhameId:number; }
 @ExigirModulo('VASILHAMES_RETORNAVEIS')
 @Controller('produtos/vasilhames')
 export class VasilhamesController {
-  constructor(private readonly vasilhamesService: VasilhamesService) {}
+  constructor(private readonly vasilhamesService: VasilhamesService,private readonly gerencial:RetornaveisGerencialService) {}
 
+  @Get('gerencial')
+  @ExigirPermissao('VASILHAMES_MOVIMENTAR')
+  painel(@CurrentEmpresa() empresaId:number,@Query() query:unknown){
+   const f=filtrosRetornaveis.safeParse(query);
+   if(!f.success)throw new BadRequestException('Filtros inválidos.');
+   return this.gerencial.painel(empresaId,f.data);
+  }
+  @Get('cliente/:clienteId/posse')
+  @ExigirPermissao('VASILHAMES_MOVIMENTAR')
+  posse(@CurrentEmpresa() empresaId:number,@Param('clienteId') clienteId:string){
+   return this.gerencial.posse(empresaId,clienteId);
+  }
   @Get('tipos')
   tipos(@CurrentEmpresa() empresaId:number){return this.vasilhamesService.tipos(empresaId);}
   @Post('tipos')
