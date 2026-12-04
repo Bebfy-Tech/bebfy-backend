@@ -102,7 +102,7 @@ export class ComodatoService{
  }
  async criar(e:number,a:string,d:Criar){
   return this.gravar(e,a,async tx=>{
-   const r=await tx.equipamentoComodato.create({data:{empresaId:e,...d,status:R.situacaoAposInspecao(d.condicao),criadoPor:a}});
+   const r=await tx.equipamentoComodato.create({data:{empresaId:e,...d,patrimonio:d.patrimonio!,status:R.situacaoAposInspecao(d.condicao),criadoPor:a}});
    await this.evento(tx,e,a,r.id,'CADASTRO',r);return r;
   });
  }

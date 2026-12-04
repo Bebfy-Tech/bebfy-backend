@@ -33,5 +33,6 @@ export async function protegerReservasAtacado(tx:Tx,empresaId:number){
  if((!m.PEDIDOS_ATACADO||!m.MULTI_DEPOSITOS)&&(await tx.cargaAtacado.count({where:{empresaId,status:{in:['PLANEJADA','EM_ROTA']}}})||await tx.devolucaoAtacado.count({where:{empresaId,status:'CONFERIDA'}})))throw new ConflictException('Conclua ou cancele as cargas e conferências de devolução antes de retirar os módulos de atacado ou depósitos.');
  if((!m.PEDIDOS_ATACADO||!m.MULTI_DEPOSITOS)&&await tx.pedidoAtacado.count({where:{empresaId,status:'RESERVADO'}}))throw new ConflictException('Libere os pedidos reservados antes de retirar os módulos de atacado ou depósitos.');
  if((!m.PEDIDOS_ATACADO||!m.MULTI_DEPOSITOS)&&await tx.acertoCargaAtacado.count({where:{empresaId,status:'ABERTO'}}))throw new ConflictException('Conclua os acertos de carga abertos antes de retirar os módulos de atacado ou depósitos.');
+ if(!m.COMODATO_EQUIPAMENTOS&&(await tx.contratoComodato.count({where:{empresaId,status:'ATIVO'}})||await tx.manutencaoComodato.count({where:{empresaId,status:'ABERTA'}})))throw new ConflictException('Encerre os contratos e manutenções de comodato antes de retirar o módulo.');
  if(!m.CREDITO_B2B&&await tx.pedidoAtacado.count({where:{empresaId,status:'RESERVADO',valorPrazo:{gt:0}}}))throw new ConflictException('Libere as reservas a prazo antes de retirar o crédito B2B.');
 }

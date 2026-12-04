@@ -1,3 +1,4 @@
+import { ComodatoModule } from './comodato/comodato.module';
 import { ComercialModule } from './atacado/comercial.module';
 import { Module, NestModule, MiddlewareConsumer } from '@nestjs/common';
 import { ThrottlerModule, ThrottlerGuard } from '@nestjs/throttler';
@@ -76,6 +77,7 @@ import { ImportacaoXmlModule } from './produtos/importacao-xml/importacao-xml.mo
     SaasModule,
     ImportacaoXmlModule,
     ComercialModule,
+    ComodatoModule,
   ],
   providers: [
     {
