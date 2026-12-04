@@ -1976,6 +1976,7 @@ model CargaAtacado {
  @@index([empresaId,motoristaId,status])
  concluidoEm DateTime?
  concluidoPor String?
+ acerto AcertoCargaAtacado?
 }
 model ParadaCargaAtacado {
  id String @id @default(uuid())
@@ -2039,5 +2040,22 @@ model DevolucaoAtacado {
  @@unique([empresaId,chaveOperacao])
  @@index([empresaId,pedidoId,status])
  @@index([empresaId,paradaId])
+ @@index([empresaId,status,criadoEm])
+}
+
+model AcertoCargaAtacado {
+ id String @id @default(uuid())
+ empresaId Int
+ cargaId String @unique
+ carga CargaAtacado @relation(fields:[empresaId,cargaId],references:[empresaId,id],onDelete:Restrict)
+ status String @default("ABERTO")
+ revisao Int @default(0)
+ criadoPor String
+ criadoEm DateTime @default(now())
+ concluidoPor String?
+ concluidoEm DateTime?
+ observacao String? @db.VarChar(500)
+ snapshot Json?
+ @@unique([empresaId,cargaId])
  @@index([empresaId,status,criadoEm])
 }
