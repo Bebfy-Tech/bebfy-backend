@@ -7,9 +7,11 @@ import { PrismaModule } from '../core/prisma/prisma.module';
 import { FinanceiroController } from './financeiro.controller';
 import { FinanceiroService } from './financeiro.service';
 
+import {FinanceiroAvancadoController} from './financeiro-avancado.controller';
+import {FinanceiroAvancadoService} from './financeiro-avancado.service';
 @Module({
   imports: [PrismaModule],
-  controllers: [FinanceiroController, CadastrosFinanceirosController, MovimentosFinanceirosController],
-  providers: [FinanceiroService, CadastrosFinanceirosService, MovimentosFinanceirosService],
+  controllers: [FinanceiroAvancadoController, FinanceiroController, CadastrosFinanceirosController, MovimentosFinanceirosController],
+  providers: [FinanceiroAvancadoService, FinanceiroService, CadastrosFinanceirosService, MovimentosFinanceirosService],
 })
 export class FinanceiroModule {}
