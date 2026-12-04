@@ -722,6 +722,7 @@ model Cliente {
   perfilB2B PerfilClienteB2B?
   @@unique([empresaId,id])
   @@unique([empresaId, cpfCnpj])
+  acompanhamentosVasilhame AcompanhamentoVasilhame[]
 }
 
 enum TipoTransacaoFiado {
@@ -1002,6 +1003,8 @@ model TipoVasilhame {
   produtos Produto[]
   movimentos MovimentacaoCasco[]
   @@unique([empresaId, nome])
+  acompanhamentos AcompanhamentoVasilhame[]
+  @@unique([empresaId,id])
 }
 
 enum OrigemCasco {
@@ -2058,4 +2061,40 @@ model AcertoCargaAtacado {
  snapshot Json?
  @@unique([empresaId,cargaId])
  @@index([empresaId,status,criadoEm])
+}
+
+model AcompanhamentoVasilhame {
+ id String @id @default(uuid())
+ empresaId Int
+ clienteId String
+ cliente Cliente @relation(fields:[empresaId,clienteId],references:[empresaId,id],onDelete:Restrict)
+ tipoVasilhameId Int?
+ tipoVasilhame TipoVasilhame? @relation(fields:[empresaId,tipoVasilhameId],references:[empresaId,id],onDelete:Restrict)
+ quantidadeInicial Int
+ prazo DateTime @db.Date
+ status String @default("ABERTO")
+ revisao Int @default(0)
+ criadoPor String
+ criadoEm DateTime @default(now())
+ encerradoPor String?
+ encerradoEm DateTime?
+ eventos EventoAcompanhamentoVasilhame[]
+ @@unique([empresaId,id])
+ @@index([empresaId,status,prazo])
+ @@index([empresaId,clienteId])
+}
+model EventoAcompanhamentoVasilhame {
+ id String @id @default(uuid())
+ empresaId Int
+ acompanhamentoId String
+ acompanhamento AcompanhamentoVasilhame @relation(fields:[empresaId,acompanhamentoId],references:[empresaId,id],onDelete:Restrict)
+ tipo String @db.VarChar(30)
+ canal String? @db.VarChar(20)
+ observacao String @db.VarChar(500)
+ prazoAnterior DateTime? @db.Date
+ prazoNovo DateTime? @db.Date
+ saldoObservado Int
+ atorId String
+ criadoEm DateTime @default(now())
+ @@index([empresaId,acompanhamentoId,criadoEm],map:"evento_vasilhame_empresa_acompanhamento_data_idx")
 }
