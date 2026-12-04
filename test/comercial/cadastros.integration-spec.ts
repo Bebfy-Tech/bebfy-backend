@@ -338,6 +338,24 @@ describe('Comercial atacado: API real e isolamento',()=>{
   expect((await saldo()).quantidade).toBe(30);expect((await saldo()).reservada).toBe(0);
   expect(await db.contaReceber.count({where:{empresaId:a.e.id,chaveLancamento:{startsWith:'ATACADO:'}}})).toBe(2);
 
+  // Stage 45: route closure is not a physical or financial settlement.
+  const acertos='/atacado/acertos',acertoFicha=acertos+'/cargas/'+viagem.id;
+  expect((await get(acertos,a.op)).status).toBe(403);
+  expect(ok(await get(acertos,b.h),200).total).toBe(0);
+  expect((await get(acertoFicha,b.h)).status).toBe(404);
+  expect((await post(acertos,{cargaId:cancelado.id})).status).toBe(404);
+  expect(ok(await get(acertos+'?status=PENDENTE'),200).total).toBe(1);
+  const previaInicial=ok(await get(acertoFicha),200);
+  expect(previaInicial.acerto).toBeNull();
+  expect(previaInicial.previa.totais.faltantes).toBe(10);
+  expect(previaInicial.previa.bloqueios.length).toBeGreaterThan(0);
+  const acertoAberto=ok(await post(acertos,{cargaId:viagem.id}));
+  expect(acertoAberto.status).toBe('ABERTO');
+  expect(ok(await post(acertos,{cargaId:viagem.id})).id).toBe(acertoAberto.id);
+  const fechamento=acertos+'/'+acertoAberto.id+'/concluir';
+  const dadosAcerto={revisao:0,assinatura:previaInicial.previa.assinatura,recebimentos:[],conferencia:[],observacao:'Conferência física e financeira QA'};
+  expect((await post(fechamento,dadosAcerto)).status).toBe(409);
+  expect((await post(fechamento,dadosAcerto,b.h)).status).toBe(404);
   // Stage 44: actual stock and financial effects, idempotency, tenant and warehouse permissions.
   {
    const url='/atacado/devolucoes';
@@ -400,6 +418,30 @@ describe('Comercial atacado: API real e isolamento',()=>{
    expect(ok(await get(url+'/paradas/'+pv.id),200).linhas.every((x:any)=>x.disponivel===0)).toBe(true);
    expect(ok(await get(lista),200).total).toBe(0);
   }
+  // The return journals have now been applied. Closing the reconciliation is read-only for balances.
+  const depoisAcerto=ok(await get(acertoFicha),200);
+  expect(depoisAcerto.previa.bloqueios).toEqual([]);
+  expect(depoisAcerto.previa.totais).toEqual(expect.objectContaining({pedidos:2,expedidas:70,retornadas:70,faltantes:0}));
+  expect(Number(depoisAcerto.previa.totais.liquido)).toBe(0);
+  expect(Number(depoisAcerto.previa.totais.recebido)).toBe(100);
+  expect(Number(depoisAcerto.previa.totais.reembolsoPendente)).toBe(100);
+  expect(depoisAcerto.previa.recebimentos).toEqual([]);
+  expect((await post(fechamento,dadosAcerto)).status).toBe(409);
+  const certo={...dadosAcerto,assinatura:depoisAcerto.previa.assinatura};
+  expect((await post(fechamento,{...certo,conferencia:[{forma:'DINHEIRO',valor:10}]})).status).toBe(409);
+  expect((await post(fechamento,certo,a.op)).status).toBe(403);
+  const contagem=async()=>Promise.all([db.movimentacaoEstoque.count({where:{empresaId:a.e.id}}),db.contaReceber.count({where:{empresaId:a.e.id}}),db.contaPagar.count({where:{empresaId:a.e.id}}),db.baixaFinanceira.count({where:{OR:[{contaReceber:{empresaId:a.e.id}},{contaPagar:{empresaId:a.e.id}}]}})]);
+  const antesFechar=await contagem();
+  const respostas=await Promise.all([post(fechamento,certo),post(fechamento,certo)]);
+  expect(respostas.map(r=>r.status).sort(),JSON.stringify(respostas.map(r=>r.body))).toEqual([201,409]);
+  const fechado=respostas.find(r=>r.status===201)!.body;
+  expect(fechado.status).toBe('CONCLUIDO');expect(fechado.concluidoPor).toBe(a.funcionario.id);
+  expect(fechado.snapshot.assinatura).toBe(certo.assinatura);
+  expect(await contagem()).toEqual(antesFechar);
+  expect((await saldo()).quantidade).toBe(100);
+  expect(ok(await get(acertoFicha),200)).toEqual({acerto:fechado,previa:null});
+  expect(ok(await get(acertos+'?status=CONCLUIDO'),200).total).toBe(1);
+  expect((await post(fechamento,certo)).status).toBe(409);
 
  });
 
