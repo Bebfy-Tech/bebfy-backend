@@ -5,6 +5,7 @@ import {PrismaService} from '../core/prisma/prisma.service';
 import {diaComercial} from '../atacado/precos-regras';
 import {apurarProjecao,faixaVencimento,saldoPendente,filtrosCarteira} from './financeiro-avancado-regras';
 import type {TituloProjetado} from './financeiro-avancado-regras';
+import {apurarRecebiveis,filtrosRecebiveis} from './recebiveis-gerenciais-regras';
 type Tx=Prisma.TransactionClient;
 const MAX=50000,LIMITE=30;
 const base={id:true,descricao:true,categoria:true,valor:true,valorBaixado:true,status:true,dataVencimento:true,parcela:true,totalParcelas:true} as const;
@@ -26,7 +27,7 @@ export class FinanceiroAvancadoService{
  }
  private async titulos(tx:Tx,e:number,tipo?:Linha['tipo']){
   const where={empresaId:e,status:'PENDENTE' as const};
-  const [p,r]=await Promise.all([
+  const [p,r]:[Prisma.ContaPagarGetPayload<{select:typeof base&{fornecedorId:true;fornecedor:{select:typeof fornecedorSelect}}}>[],Prisma.ContaReceberGetPayload<{select:typeof base&{clienteId:true;cliente:{select:typeof clienteSelect}}}>[]]=await Promise.all([
    tipo==='RECEBER'?[]:tx.contaPagar.findMany({where,select:{...base,fornecedorId:true,fornecedor:{select:fornecedorSelect}},orderBy:[{dataVencimento:'asc'},{id:'asc'}],take:MAX+1}),
    tipo==='PAGAR'?[]:tx.contaReceber.findMany({where,select:{...base,clienteId:true,cliente:{select:clienteSelect}},orderBy:[{dataVencimento:'asc'},{id:'asc'}],take:MAX+1})
   ]);
@@ -55,6 +56,20 @@ export class FinanceiroAvancadoService{
    return {...r,completo:r.completo&&vinculos.length===0,inconsistencias:[...r.inconsistencias,...vinculos],limiteConsulta:MAX,
     inadimplencia:{percentualSaldoVencido:total.gt(0)?vencido.mul(100).div(total).toFixed(2):null,clientesComAtraso:grupos.size,semCliente:{quantidade:qSemCliente,valor:semCliente.toFixed(2)},maioresSaldos:[...grupos.values()].sort((x,y)=>y.valor.comparedTo(x.valor)||x.id.localeCompare(y.id)).slice(0,10).map(g=>({...g,valor:g.valor.toFixed(2)}))}
    };
+  });
+ }
+ async recebiveis(e:number,a:string,f:z.output<typeof filtrosRecebiveis>){
+  return this.ler(e,a,async tx=>{
+   const formas=['CARTAO_CREDITO','CARTAO_DEBITO','PIX'] as const;
+   const periodo={gte:new Date(f.inicio+'T03:00:00.000Z'),lt:new Date(new Date(f.fim+'T03:00:00.000Z').getTime()+MS)};
+   const comum={id:true,valor:true,formaNome:true,parcelasPagamento:true,valorTaxa:true,valorLiquidoPrevisto:true,prazoRecebimentoDias:true,operadoraNome:true,contaFinanceiraNome:true,criadoEm:true,movimentosFinanceiros:{where:{empresaId:e},select:{valor:true}}} as const;
+   const [v,h]=await Promise.all([
+    tx.pagamentoVenda.findMany({where:{formaPagamento:{in:[...formas]},venda:{empresaId:e,status:'CONCLUIDA',statusAcerto:'CONCLUIDO',OR:[{acertoEm:periodo},{acertoEm:null}]},OR:[{venda:{acertoEm:periodo}},{venda:{acertoEm:null},criadoEm:periodo}]},select:{...comum,formaPagamento:true,troco:true,venda:{select:{codigoVenda:true,acertoEm:true}}},take:MAX+1,orderBy:{id:'asc'}}),
+    tx.historicoFiado.findMany({where:{origem:'RECEBIMENTO',formaRecebimento:{in:[...formas]},cliente:{empresaId:e},criadoEm:periodo},select:{...comum,formaRecebimento:true,cliente:{select:{nome:true}}},take:MAX+1,orderBy:{id:'asc'}})
+   ]);
+   if(v.length+h.length>MAX)throw new ConflictException('Período com recebíveis acima do limite. Reduza o intervalo de datas.');
+   const linhas=[...v.map(p=>({...p,fonte:'VENDA' as const,descricao:'Venda #'+p.venda.codigoVenda,formaBase:p.formaPagamento,bruto:p.valor.minus(p.troco),data:p.venda.acertoEm??p.criadoEm,conciliado:p.movimentosFinanceiros.reduce((n,m)=>n.plus(m.valor),dec(0))})),...h.map(p=>({...p,fonte:'FIADO' as const,descricao:'Fiado · '+p.cliente.nome,formaBase:p.formaRecebimento!,bruto:p.valor,data:p.criadoEm,conciliado:p.movimentosFinanceiros.reduce((n,m)=>n.plus(m.valor),dec(0))}))];
+   return apurarRecebiveis(linhas,f,diaComercial());
   });
  }
  async carteira(e:number,a:string,f:z.output<typeof filtrosCarteira>){
