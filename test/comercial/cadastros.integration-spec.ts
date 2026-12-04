@@ -450,8 +450,10 @@ describe('Comercial atacado: API real e isolamento',()=>{
   const get=(url:string,h=a.h)=>request(server).get(root+url).set(h);
   const post=(url:string,d:unknown,h=a.h)=>request(server).post(root+url).set(h).send(d);
   const ok=(r:any,status=201)=>{expect(r.status,JSON.stringify(r.body)).toBe(status);return r.body};
+  // Legacy companies inherit returnables; explicitly disable to exercise the module guard.
+  for(const t of [a,b])await db.empresaModulo.create({data:{empresaId:t.e.id,modulo:'VASILHAMES_RETORNAVEIS',ativo:false}});
   expect((await get('/gerencial')).status).toBe(403);
-  for(const t of [a,b])await db.empresaModulo.create({data:{empresaId:t.e.id,modulo:'VASILHAMES_RETORNAVEIS',ativo:true}});
+  for(const t of [a,b])await db.empresaModulo.update({where:{empresaId_modulo:{empresaId:t.e.id,modulo:'VASILHAMES_RETORNAVEIS'}},data:{ativo:true}});
   expect((await get('/gerencial',a.op)).status).toBe(403);
   expect((await get('/acompanhamentos',a.op)).status).toBe(403);
   const c=await db.cliente.create({data:{empresaId:a.e.id,nome:'Mercado Retornáveis QA',cascosEmPosse:2}});
