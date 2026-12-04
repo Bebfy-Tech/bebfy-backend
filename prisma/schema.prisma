@@ -141,6 +141,7 @@ model Empresa {
   veiculosAtacado VeiculoAtacado[]
   @@map("empresas")
  cargasAtacado CargaAtacado[]
+ equipamentosComodato EquipamentoComodato[]
 }
 
 model OperacaoIdempotente {
@@ -723,6 +724,7 @@ model Cliente {
   @@unique([empresaId,id])
   @@unique([empresaId, cpfCnpj])
   acompanhamentosVasilhame AcompanhamentoVasilhame[]
+ contratosComodato ContratoComodato[]
 }
 
 enum TipoTransacaoFiado {
@@ -2097,4 +2099,97 @@ model EventoAcompanhamentoVasilhame {
  atorId String
  criadoEm DateTime @default(now())
  @@index([empresaId,acompanhamentoId,criadoEm],map:"evento_vasilhame_empresa_acompanhamento_data_idx")
+}
+
+model EquipamentoComodato {
+ id String @id @default(uuid())
+ empresaId Int
+ empresa Empresa @relation(fields:[empresaId],references:[id],onDelete:Restrict)
+ patrimonio String @db.VarChar(60)
+ tipo String @db.VarChar(80)
+ marca String? @db.VarChar(80)
+ modelo String? @db.VarChar(100)
+ numeroSerie String? @db.VarChar(100)
+ descricao String? @db.VarChar(500)
+ valorReferencia Decimal? @db.Decimal(18,2)
+ condicao String @db.VarChar(20)
+ status String @default("DISPONIVEL") @db.VarChar(20)
+ revisao Int @default(0)
+ criadoPor String
+ criadoEm DateTime @default(now())
+ atualizadoEm DateTime @updatedAt
+ contratos ContratoComodato[]
+ manutencoes ManutencaoComodato[]
+ eventos EventoComodato[]
+ @@unique([empresaId,id])
+ @@unique([empresaId,patrimonio])
+ @@unique([empresaId,numeroSerie])
+ @@index([empresaId,status])
+}
+model ContratoComodato {
+ id String @id @default(uuid())
+ empresaId Int
+ equipamentoId String
+ equipamento EquipamentoComodato @relation(fields:[empresaId,equipamentoId],references:[empresaId,id],onDelete:Restrict)
+ clienteId String
+ cliente Cliente @relation(fields:[empresaId,clienteId],references:[empresaId,id],onDelete:Restrict)
+ status String @default("ATIVO") @db.VarChar(20)
+ inicio DateTime @db.Date
+ vencimento DateTime? @db.Date
+ enderecoInstalacao String @db.VarChar(500)
+ recebedor String @db.VarChar(150)
+ observacao String? @db.VarChar(500)
+ condicaoEntrega String @db.VarChar(20)
+ snapshotEntrega Json
+ devolvidoEm DateTime?
+ devolvidoPor String?
+ condicaoDevolucao String? @db.VarChar(20)
+ motivoEncerramento String? @db.VarChar(500)
+ snapshotEncerramento Json?
+ revisao Int @default(0)
+ criadoPor String
+ criadoEm DateTime @default(now())
+ eventos EventoComodato[]
+ @@unique([empresaId,id])
+ @@unique([empresaId,equipamentoId,id])
+ @@index([empresaId,clienteId,status])
+ @@index([empresaId,status,vencimento])
+}
+model ManutencaoComodato {
+ id String @id @default(uuid())
+ empresaId Int
+ equipamentoId String
+ equipamento EquipamentoComodato @relation(fields:[empresaId,equipamentoId],references:[empresaId,id],onDelete:Restrict)
+ tipo String @db.VarChar(20)
+ status String @default("ABERTA") @db.VarChar(20)
+ descricao String @db.VarChar(500)
+ prestador String? @db.VarChar(150)
+ previsao DateTime? @db.Date
+ custoInformado Decimal? @db.Decimal(18,2)
+ resultado String? @db.VarChar(500)
+ condicaoFinal String? @db.VarChar(20)
+ revisao Int @default(0)
+ criadoPor String
+ criadoEm DateTime @default(now())
+ encerradoPor String?
+ encerradoEm DateTime?
+ eventos EventoComodato[]
+ @@unique([empresaId,id])
+ @@unique([empresaId,equipamentoId,id])
+ @@index([empresaId,status,previsao])
+}
+model EventoComodato {
+ id String @id @default(uuid())
+ empresaId Int
+ equipamentoId String
+ equipamento EquipamentoComodato @relation(fields:[empresaId,equipamentoId],references:[empresaId,id],onDelete:Restrict)
+ contratoId String?
+ contrato ContratoComodato? @relation(fields:[empresaId,equipamentoId,contratoId],references:[empresaId,equipamentoId,id],onDelete:Restrict)
+ manutencaoId String?
+ manutencao ManutencaoComodato? @relation(fields:[empresaId,equipamentoId,manutencaoId],references:[empresaId,equipamentoId,id],onDelete:Restrict)
+ tipo String @db.VarChar(40)
+ atorId String
+ dados Json
+ criadoEm DateTime @default(now())
+ @@index([empresaId,equipamentoId,criadoEm],map:"evento_comodato_empresa_bem_data_idx")
 }
