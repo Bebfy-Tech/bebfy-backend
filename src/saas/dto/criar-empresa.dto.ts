@@ -1,4 +1,4 @@
-import { IsEmail, IsInt, IsNotEmpty, IsString, Matches } from 'class-validator';
+import { IsEmail, IsInt, IsNotEmpty, IsString, Matches, IsOptional, IsObject } from 'class-validator';
 
 export class CriarEmpresaDto {
   @IsString({ message: 'O nome da empresa deve ser um texto.' })
@@ -38,4 +38,8 @@ export class CriarEmpresaDto {
   @IsString()
   @IsNotEmpty()
   senhaInicial: string;
+
+  @IsOptional()
+  @IsObject()
+  identidadeVisual?: unknown;
 }

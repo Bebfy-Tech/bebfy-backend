@@ -1,4 +1,5 @@
 import { z } from 'zod';
+import { prepararIdentidade } from './identidade-visual-regras';
 import { consultaAuditoria } from './auditoria-consulta';
 import { consultaEmpresas } from './empresas-consulta';
 import { inicializarUnidades } from '../produtos/unidades-medida';
@@ -102,6 +103,8 @@ export class SaasService {
   }
 
   async criarEmpresa(dto: CriarEmpresaDto, operadorId?:string) {
+    const identidade=dto.identidadeVisual===undefined?null:prepararIdentidade(dto.identidadeVisual);
+    if(identidade&&!operadorId)throw new BadRequestException('Identidade visual exige operador administrativo identificado.');
     const documento = dto.documento.replace(/\D/g, '');
     const subdominio = dto.subdominio.trim().toLowerCase();
     if (RESERVED_SLUGS.has(subdominio)) {
@@ -140,6 +143,7 @@ export class SaasService {
           testeAte: new Date(Date.now()+14*86400000),
         },
       });
+      if(identidade)await tx.identidadeVisualEmpresa.create({data:{empresaId:empresa.id,...identidade,atualizadoPor:operadorId!}});
       await inicializarCadastros(tx,empresa.id);
       await inicializarUnidades(tx,empresa.id);
       // Plan modules are inherited; EmpresaModulo stores only manual exceptions.

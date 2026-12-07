@@ -10,10 +10,12 @@ import { SaasAuditInterceptor } from './saas-audit.interceptor';
 import { SaasController } from './saas.controller';
 import { PrismaModule } from '../core/prisma/prisma.module';
 
+import { IdentidadeVisualAdminController, IdentidadeVisualPublicaController } from './identidade-visual.controller';
+import { IdentidadeVisualService } from './identidade-visual.service';
 @Module({
   imports: [PrismaModule, JwtModule.register({ secret: process.env.JWT_SECRET, signOptions: { expiresIn: '8h' } })],
-  controllers: [CatalogoAdminController, SaasController, SaasAuthController, SaasStaffController],
-  providers: [CatalogoService, SaasService, SaasAuthService, SaasAuthGuard, SaasAuditInterceptor],
+  controllers: [IdentidadeVisualAdminController, IdentidadeVisualPublicaController, CatalogoAdminController, SaasController, SaasAuthController, SaasStaffController],
+  providers: [IdentidadeVisualService, CatalogoService, SaasService, SaasAuthService, SaasAuthGuard, SaasAuditInterceptor],
   exports: [SaasService],
 })
 export class SaasModule {}

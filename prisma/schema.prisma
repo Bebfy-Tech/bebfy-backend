@@ -91,6 +91,7 @@ model Empresa {
   eventosFinanceiros  SaasFinanceiroEvento[]
   avisosSaas          SaasAviso[]
   logoComprovante     LogoComprovante?
+  identidadeVisual    IdentidadeVisualEmpresa?
   anexosFinanceiros    SaasAnexoFinanceiro[]
   chamadosSuporte     SaasChamado[]
   configuracaoCobrancaSaas SaasConfiguracaoCobranca?
@@ -2192,4 +2193,18 @@ model EventoComodato {
  dados Json
  criadoEm DateTime @default(now())
  @@index([empresaId,equipamentoId,criadoEm],map:"evento_comodato_empresa_bem_data_idx")
+}
+
+
+model IdentidadeVisualEmpresa {
+ empresaId Int @id
+ empresa Empresa @relation(fields:[empresaId],references:[id],onDelete:Cascade)
+ corPrincipal String @default("#32DCA0") @db.VarChar(7)
+ corSecundaria String @default("#AAB7C3") @db.VarChar(7)
+ tema String @default("ESCURO") @db.VarChar(6)
+ logoJpeg Bytes?
+ usarLogoImpressao Boolean @default(false)
+ revisao Int @default(1)
+ atualizadoEm DateTime @updatedAt
+ atualizadoPor String
 }
