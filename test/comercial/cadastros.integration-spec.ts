@@ -450,6 +450,17 @@ describe('Comercial atacado: API real e isolamento',()=>{
   expect(bi.resultadoComercialPeriodo).toBe('0.00');
   expect(bi.produtos.find((x:any)=>x.produtoId===p.id)).toMatchObject({unidadesAtacado:70,unidadesDevolvidas:70,margemItensComCusto:null});
   expect(bi.vendedores.find((x:any)=>x.id===vendedor.id)).toMatchObject({valor:'700.00',quantidade:2});
+  const desempenhoExpedicao=base+'/vendedores/'+vendedor.id+'/desempenho?mes='+diaBi.slice(0,7);
+  const comissoes=ok(await get(desempenhoExpedicao),200).expedicao;
+  expect(comissoes.quantidade).toBe(2);
+  expect(Number(comissoes.bruto)).toBe(700);
+  expect(Number(comissoes.devolvido)).toBe(700);
+  expect(Number(comissoes.liquido)).toBe(0);
+  expect(Number(comissoes.comissaoBruta)).toBe(24.5);
+  expect(Number(comissoes.estornoComissao)).toBe(24.5);
+  expect(Number(comissoes.comissaoLiquida)).toBe(0);
+  expect((await get(desempenhoExpedicao,b.h)).status).toBe(404);
+  expect((await get(desempenhoExpedicao,a.op)).status).toBe(403);
   expect(ok(await get(biUrl,b.h),200).totalComercial).toBe('0.00');
   expect((await get(biUrl,a.op)).status).toBe(403);
   const estoqueBi=ok(await get('/relatorios/bi/estoque?dias=30&q='+p.id),200);

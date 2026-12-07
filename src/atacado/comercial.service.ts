@@ -60,9 +60,24 @@ export class ComercialService {
     AND "criadoEm">=${inicio} AND "criadoEm"<${fim}
     AND ("status"<>'RESERVADO' OR "reservaAte">CURRENT_TIMESTAMP)
     GROUP BY "status"`;
+   // Cohort of dispatched orders in the selected month. Applied returns are
+   // accumulated until the time of consultation, even in a later month.
+   // Per-order rounding preserves the historical negotiated commission rate.
+   const [expedicao]=await tx.$queryRaw<{quantidade:number;bruto:Prisma.Decimal;devolvido:Prisma.Decimal;comissaoBruta:Prisma.Decimal;comissaoLiquida:Prisma.Decimal}[]>`
+    SELECT count(*)::int AS quantidade, coalesce(sum(p."total"),0) AS bruto,
+      coalesce(sum(d.valor),0) AS devolvido,
+      coalesce(sum(round(p."total"*COALESCE((p."condicoes"->>'comissaoPercentual')::numeric,0)/100,2)),0) AS "comissaoBruta",
+      coalesce(sum(round(greatest(p."total"-d.valor,0)*COALESCE((p."condicoes"->>'comissaoPercentual')::numeric,0)/100,2)),0) AS "comissaoLiquida"
+    FROM "PedidoAtacado" p
+    CROSS JOIN LATERAL (
+      SELECT coalesce(sum(r."valor"),0) AS valor FROM "DevolucaoAtacado" r
+      WHERE r."empresaId"=p."empresaId" AND r."pedidoId"=p.id AND r."status"='APLICADA'
+    ) d
+    WHERE p."empresaId"=${e} AND p."condicoes"->>'vendedorId'=${id}
+      AND p."status"='EXPEDIDO' AND p."expedidoEm">=${inicio} AND p."expedidoEm"<${fim}`;
    const reservado=rows.find(r=>r.status==='RESERVADO');
    const valor=reservado?.total??new Prisma.Decimal(0);
-   return {mes,vendedor:v,meta:meta?.valor??null,revisao:meta?.revisao??null,reservado:valor,progresso:percentualMeta(valor,meta?.valor??null),comissaoPrevista:reservado?.comissao??new Prisma.Decimal(0),situacoes:rows.map(({comissao,...r})=>r),criterio:'Pedidos criados no mês, atualmente reservados e não vencidos. Comissão estimada, não exigível.'};
+   return {mes,vendedor:v,meta:meta?.valor??null,revisao:meta?.revisao??null,reservado:valor,progresso:percentualMeta(valor,meta?.valor??null),comissaoPrevista:reservado?.comissao??new Prisma.Decimal(0),expedicao:{...expedicao,liquido:expedicao.bruto.minus(expedicao.devolvido),estornoComissao:expedicao.comissaoBruta.minus(expedicao.comissaoLiquida),progresso:percentualMeta(expedicao.bruto.minus(expedicao.devolvido),meta?.valor??null)},situacoes:rows.map(({comissao,...r})=>r),criterioExpedicao:'Pedidos expedidos no mês, descontadas devoluções aplicadas até a consulta, inclusive posteriores ao mês. Taxa histórica de cada pedido. Estimativa gerencial; não comprova entrega, recebimento nem gera pagamento.',criterio:'Pedidos criados no mês, atualmente reservados e não vencidos. Comissão estimada, não exigível.'};
   },{isolationLevel:Prisma.TransactionIsolationLevel.RepeatableRead});
  }
  async salvarMeta(e:number,a:string,id:string,d:{mes:string;valor:number;revisao:number|null}){
