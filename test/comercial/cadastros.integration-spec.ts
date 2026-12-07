@@ -91,7 +91,7 @@ describe('Comercial atacado: API real e isolamento',()=>{
   const patch=(url:string,d:unknown,h=a.h)=>request(server).patch(url).set(h).send(d);
   const ok=(r:any,status=201)=>{expect(r.status,JSON.stringify(r.body)).toBe(status);return r.body};
   expect((await get('/atacado/pedidos')).status).toBe(403);
-  for(const t of [a,b])for(const modulo of ['TABELA_PRECO_VOLUME','PEDIDOS_ATACADO','MULTI_DEPOSITOS','CREDITO_B2B'] as const)await db.empresaModulo.create({data:{empresaId:t.e.id,modulo,ativo:true}});
+  for(const t of [a,b])for(const modulo of ['TABELA_PRECO_VOLUME','PEDIDOS_ATACADO','MULTI_DEPOSITOS','CREDITO_B2B','ROTAS_CAMINHOES'] as const)await db.empresaModulo.create({data:{empresaId:t.e.id,modulo,ativo:true}});
   expect((await get('/atacado/pedidos',a.op)).status).toBe(403);
   const depositoId='principal-'+a.e.id;
   const p=await db.produto.create({data:{empresaId:a.e.id,nome:'Bebida QA reserva',estoqueAtual:100,precoCusto:4,precoVendaVarejo:15}});
@@ -687,6 +687,9 @@ describe('Comercial atacado: API real e isolamento',()=>{
   const ok=(r:any,status=201)=>{expect(r.status,JSON.stringify(r.body)).toBe(status);return r.body};
   expect((await get('/veiculos')).status).toBe(403);
   for(const t of [a,b])for(const modulo of ['TABELA_PRECO_VOLUME','PEDIDOS_ATACADO','MULTI_DEPOSITOS'] as const)await db.empresaModulo.create({data:{empresaId:t.e.id,modulo,ativo:true}});
+  // Pedidos alone must not grant access to logistics.
+  expect((await get('/veiculos')).status).toBe(403);
+  for(const t of [a,b])await db.empresaModulo.create({data:{empresaId:t.e.id,modulo:'ROTAS_CAMINHOES',ativo:true}});
   expect((await get('/veiculos',a.op)).status).toBe(403);
   const motorista=async(t:typeof a)=>db.funcionario.create({data:{empresaId:t.e.id,nome:'Motorista QA',cpf:'12345678903',cargo:'ENTREGADOR',codigo:3}});
   const fa=await motorista(a),fb=await motorista(b);

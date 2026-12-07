@@ -10,7 +10,7 @@ import {AcertoCargaAtacadoService} from './acerto-carga.service';
 function parse<T extends z.ZodTypeAny>(s:T,v:unknown):z.output<T>{const r=s.safeParse(v);if(!r.success)throw new BadRequestException('Dados de acerto inválidos.');return r.data;}
 @Controller('atacado/acertos')
 @UseGuards(JwtAuthGuard,TenantGuard,ModuloAtivoGuard)
-@ExigirModulo('PEDIDOS_ATACADO')
+@ExigirModulo('ROTAS_CAMINHOES')
 export class AcertoCargaAtacadoController{
  constructor(private readonly svc:AcertoCargaAtacadoService){}
  private ator(r:any){if(!r.user?.funcionarioId)throw new ForbiddenException('Funcionário não identificado.');return String(r.user.funcionarioId);}

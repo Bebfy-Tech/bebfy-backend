@@ -13,7 +13,7 @@ const busca=z.string().trim().max(120).default('');
 function parse<T extends z.ZodTypeAny>(s:T,v:unknown):z.output<T>{const r=s.safeParse(v);if(!r.success)throw new BadRequestException('Dados de frota inválidos.');return r.data;}
 @Controller('atacado/frota')
 @UseGuards(JwtAuthGuard,TenantGuard,ModuloAtivoGuard)
-@ExigirModulo('PEDIDOS_ATACADO')
+@ExigirModulo('ROTAS_CAMINHOES')
 export class FrotaAtacadoController{
  constructor(private readonly svc:FrotaAtacadoService){}
  private ator(r:any){if(!r.user?.funcionarioId)throw new ForbiddenException('Funcionário não identificado.');return String(r.user.funcionarioId);}

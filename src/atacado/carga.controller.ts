@@ -14,7 +14,7 @@ const status=z.enum(['PLANEJADA','EM_ROTA','CONCLUIDA','CANCELADA']).optional();
 function parse<T extends z.ZodTypeAny>(s:T,v:unknown):z.output<T>{const r=s.safeParse(v);if(!r.success)throw new BadRequestException('Dados de carga inválidos.');return r.data;}
 @Controller('atacado/cargas')
 @UseGuards(JwtAuthGuard,TenantGuard,ModuloAtivoGuard)
-@ExigirModulo('PEDIDOS_ATACADO')
+@ExigirModulo('ROTAS_CAMINHOES')
 export class CargaAtacadoController{
  constructor(private readonly svc:CargaAtacadoService){}
  private ator(r:any){if(!r.user?.funcionarioId)throw new ForbiddenException('Funcionário não identificado.');return String(r.user.funcionarioId);}

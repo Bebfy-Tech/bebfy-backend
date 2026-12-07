@@ -11,7 +11,7 @@ const filtros=z.object({pagina:z.coerce.number().int().min(1).max(100000).defaul
 function parse<T extends z.ZodTypeAny>(s:T,v:unknown):z.output<T>{const r=s.safeParse(v);if(!r.success)throw new BadRequestException('Dados de devolução inválidos.');return r.data;}
 @Controller('atacado/devolucoes')
 @UseGuards(JwtAuthGuard,TenantGuard,ModuloAtivoGuard)
-@ExigirModulo('PEDIDOS_ATACADO')
+@ExigirModulo('ROTAS_CAMINHOES')
 export class DevolucaoAtacadoController{
  constructor(private readonly svc:DevolucaoAtacadoService){}
  private ator(r:any){if(!r.user?.funcionarioId)throw new ForbiddenException('Funcionário não identificado.');return String(r.user.funcionarioId);}
