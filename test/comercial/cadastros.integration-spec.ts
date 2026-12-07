@@ -442,7 +442,55 @@ describe('Comercial atacado: API real e isolamento',()=>{
   expect(ok(await get(acertoFicha),200)).toEqual({acerto:fechado,previa:null});
   expect(ok(await get(acertos+'?status=CONCLUIDO'),200).total).toBe(1);
   expect((await post(fechamento,certo)).status).toBe(409);
+  // BI uses dispatched orders and actual applied return journals, not quotations or financial titles.
+  const diaBi=new Date(Date.now()-10800000).toISOString().slice(0,10),biUrl='/relatorios/bi/painel?inicio='+diaBi+'&fim='+diaBi;
+  const bi=ok(await get(biUrl),200);
+  expect(bi.canais.find((x:any)=>x.canal==='ATACADO')).toMatchObject({quantidade:2,valor:'700.00',ticketMedio:'350.00'});
+  expect(bi.devolucoes).toMatchObject({quantidade:3,valor:'700.00'});
+  expect(bi.resultadoComercialPeriodo).toBe('0.00');
+  expect(bi.produtos.find((x:any)=>x.produtoId===p.id)).toMatchObject({unidadesAtacado:70,unidadesDevolvidas:70,margemItensComCusto:null});
+  expect(bi.vendedores.find((x:any)=>x.id===vendedor.id)).toMatchObject({valor:'700.00',quantidade:2});
+  expect(ok(await get(biUrl,b.h),200).totalComercial).toBe('0.00');
+  expect((await get(biUrl,a.op)).status).toBe(403);
+  const estoqueBi=ok(await get('/relatorios/bi/estoque?dias=30&q='+p.id),200);
+  expect(estoqueBi.itens.find((x:any)=>x.id===p.id)).toMatchObject({estoqueAtual:100,disponivelEstimado:69,saidasBrutas:70});
+  expect(await contagem()).toEqual(antesFechar);
 
+
+ });
+
+ it('homologa BI varejo: custos históricos, estoque, filtros, módulos e isolamento',async()=>{
+  const a=await tenant(),b=await tenant(),server=app.getHttpServer(),root='/relatorios/bi';
+  const get=(url:string,h=a.h)=>request(server).get(root+url).set(h);
+  const ok=(r:any,status=200)=>{expect(r.status,JSON.stringify(r.body)).toBe(status);return r.body};
+  const dia=new Date(Date.now()-10800000).toISOString().slice(0,10),periodo='?inicio='+dia+'&fim='+dia;
+  const c=await db.cliente.create({data:{empresaId:a.e.id,nome:'Cliente BI QA'}});
+  const p=await db.produto.create({data:{empresaId:a.e.id,nome:'Bebida BI QA',estoqueAtual:50,estoqueMinimo:15,precoCusto:99}});
+  const caixa=await db.caixa.create({data:{empresaId:a.e.id,operadorId:a.funcionario.id}});
+  const v=await db.venda.create({data:{empresaId:a.e.id,caixaId:caixa.id,funcionarioId:a.funcionario.id,clienteId:c.id,subtotal:100,desconto:2,valorTotal:98,itens:{create:{produtoId:p.id,quantidade:10,unidadesEstoque:10,precoUnitario:10,precoTotal:100,produtoNomeSnapshot:p.nome,custoHistorico:{create:{custoUnitario:6}}}}}});
+  await db.venda.create({data:{empresaId:a.e.id,caixaId:caixa.id,funcionarioId:a.funcionario.id,subtotal:20,valorTotal:20,itens:{create:{produtoId:p.id,quantidade:2,precoUnitario:10,precoTotal:20}}}});
+  await db.venda.create({data:{empresaId:a.e.id,caixaId:caixa.id,funcionarioId:a.funcionario.id,subtotal:999,valorTotal:999,status:'CANCELADA',itens:{create:{produtoId:p.id,quantidade:1,precoUnitario:999,precoTotal:999}}}});
+  await db.movimentacaoEstoque.create({data:{empresaId:a.e.id,produtoId:p.id,tipo:'SAIDA_VENDA',quantidade:10,motivo:'Venda QA '+v.id}});
+  await db.loteProduto.create({data:{empresaId:a.e.id,produtoId:p.id,quantidade:10,dataVencimento:new Date('2020-01-01')}});
+  const r=ok(await get('/painel'+periodo));
+  expect(r.totalComercial).toBe('118.00');expect(r.resultadoComercialPeriodo).toBe('118.00');
+  expect(r.canais[0]).toMatchObject({canal:'VAREJO',valor:'118.00',quantidade:2,ticketMedio:'59.00'});
+  expect(r.custos).toMatchObject({cmvHistorico:'60.00',margemItensComCusto:'40.00',linhasComCusto:1,linhasSemCusto:1,linhasSemUnidades:1});
+  expect(r.produtos[0]).toMatchObject({produtoId:p.id,valorItens:'120.00',unidadesVarejo:10});
+  expect(r.clientes[0]).toMatchObject({id:c.id,valor:'98.00'});
+  expect(r.semCliente).toMatchObject({quantidade:1,valor:'20.00'});
+  expect(ok(await get('/painel'+periodo,b.h)).totalComercial).toBe('0.00');
+  expect((await get('/painel'+periodo,a.op)).status).toBe(403);
+  expect((await get('/painel?inicio=2026-02-30&fim=2026-03-01')).status).toBe(400);
+  const s=ok(await get('/estoque?dias=30&q=Bebida%20BI%20QA'));
+  expect(s.total).toBe(1);expect(s.itens[0]).toMatchObject({id:p.id,estoqueAtual:50,disponivelEstimado:40,saidasBrutas:10,coberturaDias:'120.0',situacao:'ADEQUADO'});
+  expect(ok(await get('/estoque?dias=30&situacao=REPOSICAO')).total).toBe(0);
+  expect((await get('/estoque?dias=181')).status).toBe(400);
+  expect((await get('/estoque',a.op)).status).toBe(403);
+  expect(ok(await get('/estoque',b.h)).total).toBe(0);
+  await db.empresaModulo.create({data:{empresaId:a.e.id,modulo:'RELATORIOS_AVANCADOS',ativo:false}});
+  expect((await get('/painel'+periodo)).status).toBe(403);
+  expect((await get('/estoque')).status).toBe(403);
  });
 
  it('homologa gestão avançada de retornáveis, acompanhamento e isolamento',async()=>{
