@@ -19,6 +19,8 @@ export class IdentidadeVisualAdminController{
  historico(@Param('id',ParseIntPipe) id:number,@Query('pagina') pagina?:string){return this.service.historico(id,pagina);}
  @Put('rascunho')
  rascunho(@Param('id',ParseIntPipe) id:number,@Req() r:any,@Body() body:unknown){return this.service.rascunho(id,r.saasUser.id,body);}
+ @Put('rascunho/ativo')
+ ativo(@Param('id',ParseIntPipe) id:number,@Req() r:any,@Body() body:unknown){return this.service.alterarAtivo(id,r.saasUser.id,body);}
  @Post('publicar')
  publicar(@Param('id',ParseIntPipe) id:number,@Req() r:any,@Body() body:unknown){return this.service.publicar(id,r.saasUser.id,body);}
  @Post('descartar')

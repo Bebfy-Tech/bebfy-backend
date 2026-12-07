@@ -2204,6 +2204,7 @@ model IdentidadeVisualEmpresa {
  corPrincipal String @default("#32DCA0") @db.VarChar(7)
  corSecundaria String @default("#AAB7C3") @db.VarChar(7)
  aparencia Json?
+ ativos Json?
  tema String @default("ESCURO") @db.VarChar(6)
  logoJpeg Bytes?
  usarLogoImpressao Boolean @default(false)
@@ -2218,6 +2219,7 @@ model RascunhoIdentidadeVisual {
  token String @unique @default(uuid())
  baseRevisao Int
  configuracao Json
+ ativos Json?
  atualizadoEm DateTime @updatedAt
  atualizadoPor String
 }
@@ -2226,6 +2228,7 @@ model VersaoIdentidadeVisual {
  empresa Empresa @relation(fields:[empresaId],references:[id],onDelete:Cascade)
  revisao Int
  snapshot Json
+ ativos Json?
  publicadoPor String
  publicadoEm DateTime
  arquivadoEm DateTime @default(now())

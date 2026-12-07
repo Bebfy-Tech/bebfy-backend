@@ -1,5 +1,7 @@
 import {BadRequestException,ConflictException,ForbiddenException,Injectable,NotFoundException} from '@nestjs/common';
 import {Prisma,IdentidadeVisualEmpresa} from '@prisma/client';
+import {ativosResposta,prepararAtivo} from './ativos-marca-regras';
+import type {AtivosMarca} from './ativos-marca-regras';
 import {randomUUID} from 'crypto';
 import {z} from 'zod';
 import {aparenciaPadrao,configAparenciaSchema,prepararRascunho,prepararPublicacao,validarAparencia} from './aparencia-avancada-regras';
@@ -47,7 +49,7 @@ export class IdentidadeVisualService{
   if(!await tx.empresa.findUnique({where:{id:e},select:{id:true}}))throw new NotFoundException('Empresa não localizada.');
  }
  private async arquivar(tx:Tx,atual:IdentidadeVisualEmpresa){
-  await tx.versaoIdentidadeVisual.create({data:{empresaId:atual.empresaId,revisao:atual.revisao,snapshot:json(identidadeResposta(atual)),publicadoPor:atual.atualizadoPor,publicadoEm:atual.atualizadoEm}});
+  await tx.versaoIdentidadeVisual.create({data:{empresaId:atual.empresaId,revisao:atual.revisao,snapshot:json({...identidadeResposta(atual),ativos:undefined}),ativos:json(ativosResposta(atual.ativos)),publicadoPor:atual.atualizadoPor,publicadoEm:atual.atualizadoEm}});
  }
  private async transacao<T>(e:number,ator:string,fn:(tx:Tx)=>Promise<T>){
   try{return await this.db.$transaction(async tx=>{await this.autorizar(tx,e,ator);return fn(tx)},{isolationLevel:Prisma.TransactionIsolationLevel.Serializable});}
@@ -58,21 +60,33 @@ export class IdentidadeVisualService{
    const empresa=await tx.empresa.findUnique({where:{id:e},select:{id:true,nomeFantasia:true,slug:true,identidadeVisual:true,rascunhoIdentidade:true}});
    if(!empresa)throw new NotFoundException('Empresa não localizada.');
    const {identidadeVisual,rascunhoIdentidade,...cadastro}=empresa;
-   return {empresaId:cadastro.id,nomeFantasia:cadastro.nomeFantasia,slug:cadastro.slug,publicada:identidadeResposta(identidadeVisual),rascunho:rascunhoIdentidade?{token:rascunhoIdentidade.token,baseRevisao:rascunhoIdentidade.baseRevisao,configuracao:rascunhoIdentidade.configuracao,atualizadoEm:rascunhoIdentidade.atualizadoEm}:null};
+   return {empresaId:cadastro.id,nomeFantasia:cadastro.nomeFantasia,slug:cadastro.slug,publicada:identidadeResposta(identidadeVisual),rascunho:rascunhoIdentidade?{token:rascunhoIdentidade.token,baseRevisao:rascunhoIdentidade.baseRevisao,configuracao:rascunhoIdentidade.configuracao,ativos:ativosResposta(rascunhoIdentidade.ativos),atualizadoEm:rascunhoIdentidade.atualizadoEm}:null};
   },{isolationLevel:Prisma.TransactionIsolationLevel.RepeatableRead});
  }
- private async escreverRascunho(tx:Tx,e:number,ator:string,d:ReturnType<typeof prepararRascunho>){
-  const atual=await tx.identidadeVisualEmpresa.findUnique({where:{empresaId:e},select:{revisao:true}});
+ private async escreverRascunho(tx:Tx,e:number,ator:string,d:ReturnType<typeof prepararRascunho>,restaurados?:AtivosMarca){
+  const atual=await tx.identidadeVisualEmpresa.findUnique({where:{empresaId:e},select:{revisao:true,ativos:true}});
   if((atual?.revisao??0)!==d.baseRevisao)throw new ConflictException('Versão publicada mudou. Recarregue o estúdio.');
   const anterior=await tx.rascunhoIdentidadeVisual.findUnique({where:{empresaId:e}});
   if((anterior?.token??null)!==d.token)throw new ConflictException('Rascunho modificado por outro operador.');
-  const dados={token:randomUUID(),baseRevisao:d.baseRevisao,configuracao:json(d.configuracao),atualizadoPor:ator};
+  const dados={token:randomUUID(),baseRevisao:d.baseRevisao,configuracao:json(d.configuracao),ativos:json(restaurados??ativosResposta(anterior?anterior.ativos:atual?.ativos)),atualizadoPor:ator};
   const r=anterior?await tx.rascunhoIdentidadeVisual.update({where:{empresaId:e,token:anterior.token},data:dados}):await tx.rascunhoIdentidadeVisual.create({data:{empresaId:e,...dados}});
-  return {token:r.token,baseRevisao:r.baseRevisao,configuracao:r.configuracao,atualizadoEm:r.atualizadoEm};
+  return {token:r.token,baseRevisao:r.baseRevisao,configuracao:r.configuracao,ativos:ativosResposta(r.ativos),atualizadoEm:r.atualizadoEm};
  }
  async rascunho(e:number,ator:string,body:unknown){
   const d=prepararRascunho(body);
   return this.transacao(e,ator,tx=>this.escreverRascunho(tx,e,ator,d));
+ }
+ async alterarAtivo(e:number,ator:string,body:unknown){
+  const d=prepararAtivo(body);
+  return this.transacao(e,ator,async tx=>{
+   const atual=await tx.identidadeVisualEmpresa.findUnique({where:{empresaId:e},select:{revisao:true}});
+   const r=await tx.rascunhoIdentidadeVisual.findUnique({where:{empresaId:e}});
+   if(!r||r.token!==d.token||r.baseRevisao!==d.baseRevisao||(atual?.revisao??0)!==d.baseRevisao)throw new ConflictException('Rascunho ou versão publicada mudou.');
+   const ativos=ativosResposta(r.ativos);
+   if(d.imagem)ativos[d.tipo]=d.imagem;else delete ativos[d.tipo];
+   const n=await tx.rascunhoIdentidadeVisual.update({where:{empresaId:e,token:d.token},data:{ativos:json(ativos),token:randomUUID(),atualizadoPor:ator}});
+   return {token:n.token,baseRevisao:n.baseRevisao,configuracao:n.configuracao,ativos:ativosResposta(n.ativos),atualizadoEm:n.atualizadoEm};
+  });
  }
  async publicar(e:number,ator:string,body:unknown){
   const d=prepararPublicacao(body);
@@ -82,7 +96,7 @@ export class IdentidadeVisualService{
    if(!r||r.token!==d.token||r.baseRevisao!==d.baseRevisao||(atual?.revisao??0)!==d.baseRevisao)throw new ConflictException('Rascunho ou versão publicada mudou. Recarregue antes de publicar.');
    const config=prepararRascunho({token:r.token,baseRevisao:r.baseRevisao,configuracao:r.configuracao}).configuracao;
    if(atual)await this.arquivar(tx,atual);
-   const dados={...config,aparencia:json(config.aparencia),atualizadoPor:ator};
+   const dados={...config,aparencia:json(config.aparencia),ativos:json(ativosResposta(r.ativos)),atualizadoPor:ator};
    const row=atual?await tx.identidadeVisualEmpresa.update({where:{empresaId:e,revisao:d.baseRevisao},data:{...dados,revisao:{increment:1}}}):await tx.identidadeVisualEmpresa.create({data:{empresaId:e,...dados}});
    await tx.rascunhoIdentidadeVisual.delete({where:{empresaId:e,token:r.token}});
    return identidadeResposta(row);
@@ -112,8 +126,8 @@ export class IdentidadeVisualService{
    const s=v.snapshot as Record<string,unknown>;
    const config=configAparenciaSchema.parse({corPrincipal:s.corPrincipal,corSecundaria:s.corSecundaria,tema:s.tema,aparencia:s.aparencia??aparenciaPadrao()});
    validarAparencia(config.aparencia);
-   // Restore appearance as a draft, not the legacy logo or document toggle.
-   return this.escreverRascunho(tx,e,ator,{token:r.data.token,baseRevisao:r.data.baseRevisao,configuracao:config});
+   // Restore appearance and new asset slots, preserving the separately managed legacy receipt option.
+   return this.escreverRascunho(tx,e,ator,{token:r.data.token,baseRevisao:r.data.baseRevisao,configuracao:config},ativosResposta(v.ativos));
   });
  }
 }
