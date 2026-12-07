@@ -5,6 +5,9 @@ import {PrismaService} from '../core/prisma/prisma.service';
 import {consultarModulos} from '../common/modulos/plano-modulos';
 import {apurarBi,filtrosBi} from './bi-gerencial-regras';
 import type {VendaBi,DevolucaoBi} from './bi-gerencial-regras';
+import {apurarEstoqueBi,filtrosEstoqueBi} from './bi-estoque-regras';
+import type {EntradaEstoqueBi} from './bi-estoque-regras';
+import {diaComercial} from '../atacado/precos-regras';
 type Tx=Prisma.TransactionClient;
 const MAX=50000,MS=86400000,D=(v:Prisma.Decimal.Value)=>new Prisma.Decimal(v);
 const dia=(d:Date)=>new Date(d.getTime()-10800000).toISOString().slice(0,10);
@@ -20,6 +23,37 @@ export class BiGerencialService{
    const m=await consultarModulos(tx,e);
    if(!m.RELATORIOS_AVANCADOS)throw new ForbiddenException('Módulo de relatórios avançados indisponível.');
    return this.apurar(tx,e,f,!!m.PEDIDOS_ATACADO);
+  },{isolationLevel:Prisma.TransactionIsolationLevel.RepeatableRead,timeout:30000});
+ }
+ async estoque(e:number,a:string,f:z.output<typeof filtrosEstoqueBi>){
+  return this.db.$transaction(async tx=>{
+   const u=await tx.funcionario.findFirst({where:{empresaId:e,id:a,ativo:true},select:{cargo:true}});
+   if(!u||!['GERENTE','ADMINISTRADOR','PROPRIETARIO'].includes(u.cargo))throw new ForbiddenException('BI restrito a gestores.');
+   const m=await consultarModulos(tx,e);
+   if(!m.RELATORIOS_AVANCADOS||!m.ESTOQUE_LOTES)throw new ForbiddenException('Relatórios avançados e estoque são necessários.');
+   const hoje=diaComercial(),inicio=new Date(hoje.getTime()-(f.dias-1)*MS),periodo={gte:new Date(inicio.getTime()+10800000),lt:new Date(hoje.getTime()+MS+10800000)};
+   const [ps,ss,ls,ms]=await Promise.all([
+    tx.produto.findMany({where:{empresaId:e,ativo:true},select:{id:true,nome:true,codigoBarras:true,estoqueAtual:true,estoqueMinimo:true},take:MAX+1,orderBy:{id:'asc'}}),
+    tx.saldoDeposito.findMany({where:{empresaId:e,produto:{ativo:true}},select:{produtoId:true,depositoId:true,quantidade:true,reservada:true,avariada:true,quarentena:true,deposito:{select:{ativo:true,permiteVenda:true}}},take:MAX+1,orderBy:[{produtoId:'asc'},{depositoId:'asc'}]}),
+    tx.loteProduto.findMany({where:{empresaId:e,produto:{ativo:true,empresaId:e},dataVencimento:{lt:hoje}},select:{produtoId:true,depositoId:true,quantidade:true,avariada:true,quarentena:true},take:MAX+1,orderBy:{id:'asc'}}),
+    tx.movimentacaoEstoque.groupBy({by:['produtoId'],where:{empresaId:e,tipo:'SAIDA_VENDA',criadoEm:periodo,produto:{ativo:true,empresaId:e}},_sum:{quantidade:true},_count:{_all:true},orderBy:{produtoId:'asc'},take:MAX+1})
+   ]);
+   if([ps,ss,ls,ms].some(x=>x.length>MAX))throw new ConflictException('Volume de estoque acima do limite de BI. Nenhum total parcial foi retornado.');
+   const invalidas=await tx.movimentacaoEstoque.groupBy({by:['produtoId'],where:{empresaId:e,tipo:'SAIDA_VENDA',quantidade:{lte:0},criadoEm:periodo,produto:{ativo:true,empresaId:e}},_count:{_all:true},orderBy:{produtoId:'asc'},take:MAX+1});
+   if(invalidas.length>MAX)throw new ConflictException('Volume de movimentos inconsistentes acima do limite.');
+   const mapa=new Map<number,EntradaEstoqueBi>(ps.map(p=>[p.id,{...p,saldos:[],saidas:0,movimentos:0,saidasInvalidas:0}]));
+   const vencidos=new Map<string,number>();
+   for(const l of ls){const key=l.produtoId+':'+(m.MULTI_DEPOSITOS?l.depositoId??'SEM_DEPOSITO':'GLOBAL');const livre=l.quantidade-l.avariada-l.quarentena;vencidos.set(key,(vencidos.get(key)??0)+livre);}
+   if(m.MULTI_DEPOSITOS){
+    for(const s of ss){const p=mapa.get(s.produtoId);if(!p)continue;const k=s.produtoId+':'+s.depositoId;p.saldos.push({quantidade:s.quantidade,reservada:s.reservada,avariada:s.avariada,quarentena:s.quarentena,vencida:vencidos.get(k)??0,habilitadoVenda:s.deposito.ativo&&s.deposito.permiteVenda});vencidos.delete(k);}
+    for(const [k,n] of vencidos)if(n!==0){const p=mapa.get(Number(k.split(':')[0]));if(p)p.saidasInvalidas++;}
+   }else{
+    // Legacy stock: use global quantity, preserving expired-lot restrictions.
+    for(const p of mapa.values())p.saldos.push({quantidade:p.estoqueAtual,reservada:0,avariada:0,quarentena:0,vencida:vencidos.get(p.id+':GLOBAL')??0,habilitadoVenda:true});
+   }
+   for(const s of ms){const p=mapa.get(s.produtoId);if(p){p.saidas=s._sum.quantidade??0;p.movimentos=s._count._all;}}
+   for(const s of invalidas){const p=mapa.get(s.produtoId);if(p)p.saidasInvalidas+=s._count._all;}
+   return {...apurarEstoqueBi([...mapa.values()],f),referencia:hoje.toISOString().slice(0,10),inicio:inicio.toISOString().slice(0,10),dias:f.dias,multiDepositos:!!m.MULTI_DEPOSITOS,notas:['Indicadores gerais sobre produtos ativos, filtros aplicados à lista.','Saídas comerciais brutas registradas em SAIDA_VENDA, inclusive expedições. Não deduz estornos ou devoluções; não equivale a demanda líquida.','Cobertura estimada = saldo disponível conservador / média diária das saídas. Não utiliza estoque médio histórico, não é giro contábil.','Sem saída registrada não significa ausência de toda movimentação. Reposição indica estoque abaixo do mínimo global ou falta com saída registrada; baixa cobertura indica menos de 7 dias.','Saldo atual, não histórico; nenhum pedido de compra é criado.']};
   },{isolationLevel:Prisma.TransactionIsolationLevel.RepeatableRead,timeout:30000});
  }
  private async apurar(tx:Tx,e:number,f:z.output<typeof filtrosBi>,atacado:boolean){
