@@ -92,6 +92,8 @@ model Empresa {
   avisosSaas          SaasAviso[]
   logoComprovante     LogoComprovante?
   identidadeVisual    IdentidadeVisualEmpresa?
+  rascunhoIdentidade   RascunhoIdentidadeVisual?
+  versoesIdentidade    VersaoIdentidadeVisual[]
   anexosFinanceiros    SaasAnexoFinanceiro[]
   chamadosSuporte     SaasChamado[]
   configuracaoCobrancaSaas SaasConfiguracaoCobranca?
@@ -2201,10 +2203,32 @@ model IdentidadeVisualEmpresa {
  empresa Empresa @relation(fields:[empresaId],references:[id],onDelete:Cascade)
  corPrincipal String @default("#32DCA0") @db.VarChar(7)
  corSecundaria String @default("#AAB7C3") @db.VarChar(7)
+ aparencia Json?
  tema String @default("ESCURO") @db.VarChar(6)
  logoJpeg Bytes?
  usarLogoImpressao Boolean @default(false)
  revisao Int @default(1)
  atualizadoEm DateTime @updatedAt
  atualizadoPor String
+}
+
+model RascunhoIdentidadeVisual {
+ empresaId Int @id
+ empresa Empresa @relation(fields:[empresaId],references:[id],onDelete:Cascade)
+ token String @unique @default(uuid())
+ baseRevisao Int
+ configuracao Json
+ atualizadoEm DateTime @updatedAt
+ atualizadoPor String
+}
+model VersaoIdentidadeVisual {
+ empresaId Int
+ empresa Empresa @relation(fields:[empresaId],references:[id],onDelete:Cascade)
+ revisao Int
+ snapshot Json
+ publicadoPor String
+ publicadoEm DateTime
+ arquivadoEm DateTime @default(now())
+ @@id([empresaId,revisao])
+ @@index([empresaId,publicadoEm])
 }
