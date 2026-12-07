@@ -1,6 +1,7 @@
 import { ForbiddenException } from '@nestjs/common';
 import {
   Controller,
+  Header,
   Get,
   Post,
   Patch,
@@ -17,6 +18,7 @@ import {
 } from '@nestjs/common';
 import { DefinirInadimplenciaDto, LiberarAcessoTemporarioDto } from './dto/liberacao-financeira.dto';
 import { SaasService } from './saas.service';
+import { MODULOS_IMPLEMENTADOS, MODULOS_PENDENTES, MODULOS_PADRAO } from '../common/modulos/plano-modulos';
 import { SaasAuditInterceptor } from './saas-audit.interceptor';
 import { FileInterceptor } from '@nestjs/platform-express';
 import type { Response } from 'express';
@@ -294,6 +296,13 @@ export class SaasController {
   @Post('empresas/:id/liberar-acesso')
   liberarAcesso(@Param('id', ParseIntPipe) id: number, @Req() req: any, @Body() dto: LiberarAcessoTemporarioDto) {
     return this.saasService.liberarTemporariamente(id, req.saasUser.id, dto.dias, dto.motivo);
+  }
+
+  // Authenticated SaaS operators may read platform capabilities; no tenant data is exposed.
+  @Get('modulos/catalogo')
+  @Header('Cache-Control','no-store')
+  catalogoModulos() {
+    return { disponiveis: MODULOS_IMPLEMENTADOS, pendentes: MODULOS_PENDENTES, planosPadrao: MODULOS_PADRAO };
   }
 
   @UseGuards(SaasPermissionGuard('MODULOS'))
