@@ -32,5 +32,5 @@ COPY --from=builder /usr/src/app/dist ./dist
 
 EXPOSE 3000
 
-# Executa as migrations/schema no PostgreSQL e inicializa o NestJS
-CMD ["sh", "-c", "npx prisma db push && if [ -f dist/main.js ]; then node dist/main.js; else node dist/src/main.js; fi"]
+# Apply only reviewed, versioned migrations. Never synchronize the schema via db push at startup.
+CMD ["sh", "-c", "npx prisma migrate deploy && if [ -f dist/main.js ]; then exec node dist/main.js; else exec node dist/src/main.js; fi"]
