@@ -1,0 +1,34 @@
+# P07 — preparação da homologação técnica
+
+Status: preparação antecipada, sem encerramento da P06. A validação automatizada não substitui os testes locais nem a homologação real.
+
+## Impressão
+
+Existem 13 perfis independentes por distribuidora: venda, fiado, extrato, financeiro, vasilhames, entrega, relatório, DRE, caixa, compra, inventário, orçamento e pedido de atacado. A impressão é não fiscal. O navegador abre sua caixa de diálogo nativa; não há garantia de seleção automática de impressora nem comprimento automático do papel contínuo.
+
+### Critérios de aceite automatizados
+
+- Formatos 58 mm, 80 mm, A4, A5 e personalizado; dimensões, área útil, limites de margens, fonte e orientação.
+- Contrato completo de gravação, rejeição de campos desconhecidos e preservação de preferências válidas.
+- Revalidar os testes existentes de autorização, isolamento entre empresas, revisão concorrente, navegação e marca por cliente. Confirmar o conteúdo impresso em navegador, incluindo filtros, totais e documentos extensos.
+- Não confundir sucesso de teste de contrato com impressão física aprovada.
+
+### Roteiro local com os sócios
+
+1. Usar base de teste, nunca dados reais; configurar perfis distintos para duas empresas e confirmar isolamento.
+2. Selecionar impressora pelo diálogo do navegador e conferir driver, escala 100%, margens e cabeçalho/rodapé do próprio navegador.
+3. Testar comprovantes em térmicas 58 e 80 mm disponíveis, incluindo itens numerosos, nomes longos, logotipo, descontos, pagamentos e devoluções. Verificar corte, legibilidade, alinhamento e ausência de páginas vazias.
+4. Gerar PDF e imprimir A4/A5 em retrato e paisagem. Conferir tabelas longas, repetição de cabeçalhos, totais, marca e conteúdo sem cortes.
+5. Testar largura e altura personalizadas, margens próximas ao limite, reimpressão, cancelamento do diálogo e troca de empresa. Validar ausência de impressão da empresa anterior.
+6. Registrar modelo do equipamento, driver, navegador, perfil, documento, resultado e evidência sem dados pessoais. Classificar falhas e repetir os cenários após correção.
+
+## Demais frentes da P07
+
+- Carga de trabalho: estabelecer volumes sintéticos, latência e concorrência em consultas, PDV, estoque, financeiro e atacado; medir e registrar limites antes de ajustar índices. Não testar contra produção.
+- Migração e recuperação: reutilizar a rotina de backup/restauração descartável e conferir versão do PostgreSQL, migrações, consistência e rollback operacional. Testes em cópia local são pendentes.
+- Homologação: revisar comunicação frontend/backend, permissões, módulos, isolamento e regressões de operações completas. Evidências de CI devem identificar commit e ambiente.
+- Infraestrutura real e publicação ficam na etapa 63. Nenhuma instalação física, teste de carga real ou migração de base do usuário foi executada aqui.
+
+## Encerramento
+
+P07 só pode ser considerada tecnicamente pronta após validações automatizadas aplicáveis, registro dos limites e pendências reais. A homologação física/local permanece separada e deve ocorrer antes da produção.
