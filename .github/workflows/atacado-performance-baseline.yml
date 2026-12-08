@@ -1,0 +1,61 @@
+name: Atacado - P07 synthetic performance baseline
+on:
+  push:
+    branches: [refactor/atacado-backend]
+    paths:
+      - '.github/workflows/atacado-performance-baseline.yml'
+      - 'test/performance/**'
+      - 'vitest.config.performance.ts'
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  baseline:
+    if: github.ref == 'refs/heads/refactor/atacado-backend'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    services:
+      postgres:
+        image: postgres:16
+        env:
+          POSTGRES_USER: bebfy_test
+          POSTGRES_PASSWORD: test-only-password
+          POSTGRES_DB: bebfy_test
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -U bebfy_test -d bebfy_test"
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 10
+    env:
+      DATABASE_URL: postgresql://bebfy_test:test-only-password@localhost:5432/bebfy_test?schema=public
+      JWT_SECRET: ci-performance-only-never-use-in-production
+      NODE_ENV: test
+      BEBFY_PERFORMANCE_TEST: 'true'
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 20
+          cache: npm
+      - name: Install and prepare disposable database
+        run: |
+          npm ci
+          npx prisma validate
+          npx prisma migrate deploy
+          npm run build
+      - name: Measure bounded synthetic workload
+        run: |
+          set -o pipefail
+          npx vitest run --config vitest.config.performance.ts | tee "$RUNNER_TEMP/p07-performance.txt"
+          grep 'BEBFY_P07_BASELINE {' "$RUNNER_TEMP/p07-performance.txt" > "$RUNNER_TEMP/p07-baseline.txt"
+      - name: Preserve successful baseline
+        uses: actions/upload-artifact@v4
+        with:
+          name: p07-performance-baseline
+          path: ${{ runner.temp }}/p07-baseline.txt
+          retention-days: 14
+          if-no-files-found: error

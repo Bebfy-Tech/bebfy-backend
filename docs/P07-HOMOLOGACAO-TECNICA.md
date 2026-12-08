@@ -32,3 +32,7 @@ Existem 13 perfis independentes por distribuidora: venda, fiado, extrato, financ
 ## Encerramento
 
 P07 só pode ser considerada tecnicamente pronta após validações automatizadas aplicáveis, registro dos limites e pendências reais. A homologação física/local permanece separada e deve ocorrer antes da produção.
+
+## Primeiro ensaio sintético de desempenho
+
+Workflow atacado-performance-baseline.yml exclusivo da branch atacado, com PostgreSQL 16 descartável. Duas empresas, 1.000 produtos por empresa, cinco rodadas de consultas concorrentes por empresa e 24 vendas no total em lotes de quatro, com verificação de estoque, segregação de empresas, unicidade dos registros e fechamento de caixa. Mede p50, p95 e máximo de cada operação de serviço. Sem metas arbitrárias de latência nesta primeira medição; os limites de execução protegem o CI. Não inclui HTTP, navegador, infraestrutura real, grandes volumes históricos ou todos os módulos. Não é certificação de capacidade de produção. Primeira execução pendente.

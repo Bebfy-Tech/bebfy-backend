@@ -1,0 +1,74 @@
+import 'reflect-metadata';
+import {afterAll,beforeAll,describe,expect,it} from 'vitest';
+import {randomUUID} from 'node:crypto';
+import {performance} from 'node:perf_hooks';
+import {PrismaClient,FormaPagamento} from '@prisma/client';
+import {ProdutosService} from '../../src/produtos/produtos.service';
+import {VendasService} from '../../src/varejo/vendas/vendas.service';
+import {CaixaService} from '../../src/varejo/caixa/caixa.service';
+
+// A deliberately bounded synthetic workload, only on the disposable CI DB.
+const db=new URL(process.env.DATABASE_URL||'postgresql://invalid/invalid');
+if(process.env.CI!=='true'||process.env.BEBFY_PERFORMANCE_TEST!=='true'||process.env.NODE_ENV!=='test'||db.protocol!=='postgresql:'||db.hostname!=='localhost'||db.port!=='5432'||db.pathname!=='/bebfy_test'||db.username!=='bebfy_test')throw new Error('Performance suite requires disposable CI PostgreSQL.');
+const prisma=new PrismaClient();
+const produtos=new ProdutosService(prisma as any),vendas=new VendasService(prisma as any),caixas=new CaixaService(prisma as any);
+const samples:Record<string,number[]>={};
+async function timed<T>(name:string,fn:()=>Promise<T>){
+ const start=performance.now();
+ try{return await fn()}finally{(samples[name]??=[]).push(performance.now()-start)}
+}
+function report(){
+ const stats=Object.fromEntries(Object.entries(samples).map(([name,values])=>{
+  const sorted=[...values].sort((a,b)=>a-b);
+  const q=(p:number)=>Number(sorted[Math.max(0,Math.ceil(p*sorted.length)-1)].toFixed(2));
+  return [name,{samples:sorted.length,p50Ms:q(.5),p95Ms:q(.95),maxMs:q(1)}];
+ }));
+ console.log('BEBFY_P07_BASELINE '+JSON.stringify({productsPerTenant:1000,tenants:2,salesPerTenant:12,maxConcurrentSales:4,stats}));
+}
+type Fixture={empresaId:number;funcionarioId:string;caixaId:string;produtoId:number};
+const fixtures:Fixture[]=[];
+const tag=randomUUID().slice(0,8);
+describe('P07 — carga sintética e integridade operacional',()=>{
+ beforeAll(async()=>{
+  await prisma.$connect();
+  for(let i=0;i<2;i++){
+   const empresa=await prisma.empresa.create({data:{nomeFantasia:'Carga sintética '+i,slug:'p07-'+tag+'-'+i}});
+   const funcionario=await prisma.funcionario.create({data:{empresaId:empresa.id,nome:'Operador sintético',cpf:i===0?'10000000000':'20000000000',cargo:'OPERADOR_CAIXA'}});
+   const caixa=await prisma.caixa.create({data:{empresaId:empresa.id,operadorId:funcionario.id,saldoInicial:0}});
+   await prisma.produto.createMany({data:Array.from({length:1000},(_,n)=>({empresaId:empresa.id,nome:'Bebida carga '+String(n).padStart(4,'0'),estoqueAtual:12,precoVendaVarejo:10,precoCusto:4.25}))});
+   const produto=await prisma.produto.findFirstOrThrow({where:{empresaId:empresa.id,nome:'Bebida carga 0000'}});
+   fixtures.push({empresaId:empresa.id,funcionarioId:funcionario.id,caixaId:caixa.id,produtoId:produto.id});
+  }
+ },60000);
+ afterAll(async()=>{report();await prisma.$disconnect()});
+ it('lista e pesquisa catálogos independentes em consultas concorrentes',async()=>{
+  for(let rodada=0;rodada<5;rodada++){
+   await Promise.all(fixtures.flatMap(f=>[
+    timed('catalogo_1000',()=>produtos.findAll(f.empresaId)).then(r=>{expect(r).toHaveLength(1000);expect(r.every(p=>p.empresaId===f.empresaId)).toBe(true)}),
+    timed('busca_nome',()=>produtos.buscarInteligente('Bebida carga 0000',f.empresaId)).then(r=>{expect(r).toHaveLength(1);expect(r[0].id).toBe(f.produtoId)}),
+   ]));
+  }
+  await expect(produtos.findOne(fixtures[1].produtoId,fixtures[0].empresaId)).rejects.toThrow();
+ },60000);
+ it('processa vendas concorrentes sem perder estoque nem duplicar caixa',async()=>{
+  for(let rodada=0;rodada<6;rodada++){
+   const results=await Promise.all(fixtures.flatMap(f=>Array.from({length:2},()=>timed('pdv_venda',()=>vendas.create(f.empresaId,{
+    caixaId:f.caixaId,funcionarioId:f.funcionarioId,chaveOperacao:randomUUID(),
+    itens:[{produtoId:f.produtoId,quantidade:1,precoUnitario:10}],
+    pagamentos:[{formaPagamento:FormaPagamento.DINHEIRO,valor:10}],
+   })))));
+   expect(new Set(results.map(r=>r?.id)).size).toBe(4);
+   expect(results.every(r=>!!r?.id)).toBe(true);
+  }
+  for(const f of fixtures){
+   expect((await prisma.produto.findUniqueOrThrow({where:{id:f.produtoId}})).estoqueAtual).toBe(0);
+   expect(await prisma.itemVenda.count({where:{produtoId:f.produtoId,venda:{empresaId:f.empresaId}}})).toBe(12);
+   const historico=await timed('vendas_listagem',()=>vendas.findAll(f.empresaId));
+   expect(historico).toHaveLength(12);
+   expect(historico.every(v=>v.empresaId===f.empresaId&&v.caixaId===f.caixaId)).toBe(true);
+   const fechamento=await timed('caixa_fechamento',()=>caixas.fecharCaixa(f.empresaId,f.caixaId,{saldoFinalFisico:120}));
+   expect(Number(fechamento.saldoFinalSistema)).toBe(120);
+   expect(Number(fechamento.quebraDeCaixa)).toBe(0);
+  }
+ },60000);
+});
