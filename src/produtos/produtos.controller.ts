@@ -135,6 +135,12 @@ export class ProdutosController {
   }
 
   @ExigirPermissao('PRODUTOS_GERENCIAR')
+  @Get(':id/ficha-gerencial')
+  fichaGerencial(@CurrentTenant() empresaId:number,@Param('id',ParseIntPipe) id:number,@Req() req:any){
+    return this.produtosService.fichaGerencial(empresaId,id,req.user.cargo);
+  }
+
+  @ExigirPermissao('PRODUTOS_GERENCIAR')
   @Get(':id/historico-precos')
   historicoPrecos(@CurrentTenant() empresaId:number,@Param('id',ParseIntPipe) id:number,@Query('pagina',new DefaultValuePipe(1),ParseIntPipe) pagina:number){
     return this.produtosService.historicoPrecos(empresaId,id,pagina);

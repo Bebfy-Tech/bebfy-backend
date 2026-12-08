@@ -230,6 +230,12 @@ describe('API operacional: contratos integrados e segurança por empresa', () =>
     const receipt = await request(server).get('/vendas/' + venda.body.id + '/comprovante').set(headers());
     expect(receipt.status).toBe(200);
     expect(receipt.body.tipo).toBe('COMPROVANTE_NAO_FISCAL');
+    const desempenho=await request(server).get('/produtos/'+produtoId+'/ficha-gerencial').set(headers());
+    expect(desempenho.status,JSON.stringify(desempenho.body)).toBe(200);
+    expect(desempenho.body.varejo).toMatchObject({linhas:1,quantidadeComercial:2,unidadesEstoqueConhecidas:2,linhasSemConversao:0});
+    expect(Number(desempenho.body.varejo.valorBrutoItens)).toBe(22);
+    expect(desempenho.body.periodo.dias).toBe(30);
+
   });
 
   it('vasilhames exigem produto retornável e registram empréstimo e devolução', async () => {
@@ -346,6 +352,14 @@ describe('API operacional: contratos integrados e segurança por empresa', () =>
     expect(await db.contaPagar.count({where:{empresaId,recebimentoCompra:{compraId:pedido.body.id}}})).toBe(3);
     const ficha=await request(server).get('/fornecedores/'+fornecedor.id+'/ficha').set(headers());
     expect(ficha.body.compras.some((c:any)=>c.id===pedido.body.id)).toBe(true);
+    const produtoFicha=await request(server).get('/produtos/'+produto.id+'/ficha-gerencial').set(headers());
+    expect(produtoFicha.status,JSON.stringify(produtoFicha.body)).toBe(200);
+    expect(produtoFicha.body.compras.total).toBe(2);
+    expect(produtoFicha.body.compras.itens.every((i:any)=>i.unidades===6&&i.recebimento.compra.id===pedido.body.id&&i.recebimento.compra.fornecedorId===fornecedor.id)).toBe(true);
+    const externa=await db.empresa.create({data:{nomeFantasia:'QA ficha externa',slug:'qa-ficha-'+randomUUID()}});
+    const externo=await db.produto.create({data:{empresaId:externa.id,nome:'Produto externo'}});
+    expect((await request(server).get('/produtos/'+externo.id+'/ficha-gerencial').set(headers())).status).toBe(404);
+
   });
 
   it('compras avançadas: cotação comparável, revisão, aprovação idempotente, reposição, recebimento e avaliação', async () => {

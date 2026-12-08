@@ -52,3 +52,7 @@ Execução 48152926565: ambos os perfis aprovados. Baseline p50/p95 (ms): busca 
 ## Terceiro ensaio — estoque e financeiro B2B
 
 Amplia os mesmos perfis, depois dos cenários de varejo, com 20/100 lotes por empresa e 100/1.000 títulos parcialmente baixados por empresa. Mede histórico de lotes e consulta de crédito pelo serviço de domínio, confirma soma física, exposição, crédito disponível e rejeição de vínculos entre empresas. Dados sintéticos inseridos como fixtures, não teste do fluxo de criação de títulos ou reserva de pedidos. As consultas têm concorrência limitada e não alteram a política de crédito. Resultado ainda pendente.
+
+## Resultado do terceiro ensaio
+
+Execução 48153520423: ambos os perfis aprovados. Extended: crédito B2B p50/p95 7,04/10,56 ms; histórico de lotes 9,32/12,94 ms; consulta de produtos 18,41/34,17 ms; venda 61,22/101,03 ms. CI 48153520301 aprovado. Impressão integrada frontend 48154076017 ainda em execução. A revisão final automatizada permanece pendente desse resultado. P05/P06 mantidas abertas para revisão de segurança das etapas 59/63 conforme decisão de continuidade; sem autorização para contornar bloqueios ou publicar.

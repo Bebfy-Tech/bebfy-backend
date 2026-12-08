@@ -1,9 +1,10 @@
+import {consultarModulos} from '../common/modulos/plano-modulos';
 import {assinaturaOperacao} from '../common/idempotencia';
 import {CriarProdutosMassaDto,EditarProdutosMassaDto} from './produtos-massa.dto';
 import {registrarPrecos} from './historico-precos';
 import { Prisma } from '@prisma/client';
 import { inicializarUnidades, normalizarSigla, unidadeAtiva } from './unidades-medida';
-import { BadRequestException, ConflictException, Injectable, NotFoundException } from '@nestjs/common';
+import { BadRequestException, ConflictException, ForbiddenException, Injectable, NotFoundException } from '@nestjs/common';
 import { CreateProdutoDto } from './dto/create-produto.dto';
 import { UpdateProdutoDto } from './dto/update-produto.dto';
 import { PrismaService } from '../core/prisma/prisma.service';
@@ -84,6 +85,40 @@ export class ProdutosService {
       if(e instanceof Prisma.PrismaClientKnownRequestError&&e.code==='P2002')throw new ConflictException('Código duplicado durante o cadastro. Nenhum produto do lote foi salvo.');
       throw e;
     }
+  }
+
+  // UX01: read-only, bounded management data. Keep operational PDV contracts unchanged.
+  async fichaGerencial(empresaId:number,id:number,cargo:string){
+    if(!['PROPRIETARIO','ADMINISTRADOR','GERENTE'].includes(cargo))throw new ForbiddenException('Ficha gerencial restrita a gestores.');
+    return this.prisma.$transaction(async tx=>{
+      const produto=await tx.produto.findFirst({where:{empresaId,id},select:{id:true,ativo:true,nome:true}});
+      if(!produto)throw new NotFoundException('Produto não encontrado nesta empresa.');
+      const modulos=await consultarModulos(tx,empresaId);
+      const fim=new Date(),inicio=new Date(fim.getTime()-30*86400000);
+      const compras=modulos.COMPRAS_FORNECEDORES?await (async()=>{
+        const where:Prisma.ItemRecebimentoCompraWhereInput={
+          itemCompra:{produtoId:id,compra:{empresaId}},
+          recebimento:{empresaId,estornadoEm:null,compra:{empresaId,fornecedor:{empresaId}}}
+        };
+        const [total,itens]=await Promise.all([
+          tx.itemRecebimentoCompra.count({where}),
+          tx.itemRecebimentoCompra.findMany({where,take:20,orderBy:[{recebimento:{criadoEm:'desc'}},{id:'desc'}],select:{
+            id:true,unidades:true,valor:true,custoUnitario:true,
+            recebimento:{select:{id:true,criadoEm:true,compra:{select:{id:true,codigoCompra:true,fornecedorId:true,fornecedorNome:true}}}}
+          }})
+        ]);
+        return {total,limite:20,itens};
+      })():null;
+      const varejo=modulos.CAIXA_PDV&&modulos.RELATORIOS_AVANCADOS?await (async()=>{
+        const where:Prisma.ItemVendaWhereInput={produtoId:id,venda:{empresaId,status:'CONCLUIDA',criadoEm:{gte:inicio,lt:fim}}};
+        const [agregado,semConversao]=await Promise.all([
+          tx.itemVenda.aggregate({where,_sum:{quantidade:true,unidadesEstoque:true,precoTotal:true},_count:true}),
+          tx.itemVenda.count({where:{...where,unidadesEstoque:null}})
+        ]);
+        return {linhas:agregado._count,quantidadeComercial:agregado._sum.quantidade??0,unidadesEstoqueConhecidas:agregado._sum.unidadesEstoque??0,linhasSemConversao:semConversao,valorBrutoItens:agregado._sum.precoTotal??new Prisma.Decimal(0)};
+      })():null;
+      return {produto,periodo:{inicio,fim,dias:30},compras,varejo};
+    },{isolationLevel:Prisma.TransactionIsolationLevel.RepeatableRead});
   }
 
   async findAll(empresaId: number) {
