@@ -5,6 +5,7 @@ import {tmpdir} from 'node:os';
 import {join} from 'node:path';
 import {spawnSync} from 'node:child_process';
 import assert from 'node:assert/strict';
+import {randomBytes} from 'node:crypto';
 assert.equal(process.env.CI,'true');
 assert.equal(process.env.PGHOST,'127.0.0.1');
 assert.equal(process.env.PGDATABASE,'bebfy_test');
@@ -21,6 +22,10 @@ function run(command,args,env,expected=0,capture=false){
  return result;
 }
 const sql=(env,query)=>run('psql',['-X','-At','-v','ON_ERROR_STOP=1','-c',query],env,0,true).stdout.trim();
+// Ephemeral material stays in the CI process environment, not the backup or logs.
+const pilot={NODE_ENV:'test',BEBFY_DOCUMENTOS_PILOTO:'true',BEBFY_DOCUMENTOS_LEITURA_ESTRITA:'true',BEBFY_DOCUMENTOS_VERSAO:'restore-qa-v1',BEBFY_DOCUMENTOS_CHAVE:randomBytes(32).toString('hex'),BEBFY_DOCUMENTOS_INDICE:randomBytes(32).toString('hex'),BEBFY_DOCUMENTOS_CHAVES_ANTERIORES:'[]'};
+const tsnode=['node_modules/ts-node/dist/bin.js','scripts/check-protected-backup-ci.ts'];
+run(process.execPath,[...tsnode,'prepare'],{...source,...pilot});
 run(process.execPath,['scripts/backup-postgres.mjs'],source);
 const dirs=(await readdir(root)).filter(n=>n.startsWith('bebfy-'));
 assert.equal(dirs.length,1,'One completed backup expected');
@@ -42,6 +47,8 @@ for(const table of tables){
  assert.ok(sql(source,query)===sql(target,query),'Restored table differs: '+table);
 }
 console.log('All '+tables.length+' public tables match the source snapshot.');
+run(process.execPath,[...tsnode,'verify'],{...target,...pilot});
+run(process.execPath,[...tsnode,'wrong-key'],{...target,...pilot,BEBFY_DOCUMENTOS_CHAVE:randomBytes(32).toString('hex')});
 const repeat=run(process.execPath,['scripts/verify-restore-postgres.mjs',dir],target,1,true);
 assert.match(repeat.stderr,/precisa estar vazia/);
 const wrong=run(process.execPath,['scripts/verify-restore-postgres.mjs',dir],source,1,true);
