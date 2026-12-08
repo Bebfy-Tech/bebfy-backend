@@ -7,6 +7,7 @@ import { UpdateClienteDto } from './dto/update-cliente.dto';
 import { normalizarDocumento, validarDocumento } from './documento';
 import { configurarCredito } from './credito';
 import {chavesDocumentosPiloto,sincronizarDocumentoPiloto} from '../../common/seguranca/documento-piloto';
+import {lerDocumentosClientesPiloto} from '../../common/seguranca/documento-leitura';
 
 @Injectable()
 export class ClientesService {
@@ -41,16 +42,31 @@ export class ClientesService {
    });
   }catch(e){this.tratar(e);}
  }
+ private async consultarClientes<T extends {id:string;empresaId:number;cpfCnpj:string|null}>(empresaId:number,consulta:(tx:Prisma.TransactionClient)=>Promise<T[]>){
+  const k=chavesDocumentosPiloto();
+  if(!k)return consulta(this.prisma);
+  const estrita=process.env.BEBFY_DOCUMENTOS_CLIENTES_LEITURA_ESTRITA==='true';
+  return this.prisma.$transaction(async tx=>{
+   await tx.$executeRaw`SET TRANSACTION READ ONLY`;
+   return lerDocumentosClientesPiloto(tx,empresaId,await consulta(tx),k,estrita);
+  },{isolationLevel:Prisma.TransactionIsolationLevel.RepeatableRead});
+ }
  async findAll(empresaId:number){
-  return this.prisma.cliente.findMany({where:{empresaId},include:{_count:{select:{vendas:true,fiados:true}}},orderBy:{criadoEm:'desc'}});
+  return this.consultarClientes(empresaId,tx=>tx.cliente.findMany({where:{empresaId},include:{_count:{select:{vendas:true,fiados:true}}},orderBy:{criadoEm:'desc'}}));
  }
  async findOne(empresaId:number,id:string){
-  const c=await this.prisma.cliente.findFirst({where:{id,empresaId},include:{fiados:{take:5,orderBy:{criadoEm:'desc'}}}});
+  const [c]=await this.consultarClientes(empresaId,async tx=>{
+   const cliente=await tx.cliente.findFirst({where:{id,empresaId},include:{fiados:{take:5,orderBy:{criadoEm:'desc'}}}});
+   return cliente?[cliente]:[];
+  });
   if(!c)throw new NotFoundException('Cliente não encontrado nesta empresa.');
   return c;
  }
  async ficha(empresaId:number,id:string){
-  const cliente=await this.prisma.cliente.findFirst({where:{id,empresaId}});
+  const [cliente]=await this.consultarClientes(empresaId,async tx=>{
+   const c=await tx.cliente.findFirst({where:{id,empresaId}});
+   return c?[c]:[];
+  });
   if(!cliente)throw new NotFoundException('Cliente não encontrado nesta empresa.');
   const modulos=await consultarModulos(this.prisma,empresaId);
   const [resumo,vendas,fiados,vasilhames]=await Promise.all([
@@ -62,7 +78,9 @@ export class ClientesService {
   return {cliente,totalCompras:Number(resumo?._sum.valorTotal??0),quantidadeCompras:resumo?._count.id??0,vendas,fiados,vasilhames};
  }
  async update(empresaId:number,id:string,dto:UpdateClienteDto){
-  const atual=await this.findOne(empresaId,id);
+  // Explicit corrections must remain possible even when a legacy document has not been migrated.
+  const atual=dto.cpfCnpj!==undefined?await this.prisma.cliente.findFirst({where:{id,empresaId}}):await this.findOne(empresaId,id);
+  if(!atual)throw new NotFoundException('Cliente não encontrado nesta empresa.');
   const data=await this.dados(empresaId,dto,id);
   if(data.tipoPessoa&&data.cpfCnpj===undefined&&atual.cpfCnpj){
    const doc=normalizarDocumento(atual.cpfCnpj);

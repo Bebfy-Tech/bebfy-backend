@@ -5,8 +5,10 @@ import type {ChavesDocumento,EscopoDocumento} from './documento-criptografia';
 // Explicitly test-only while the legacy readers and other writers remain unchanged.
 export function chavesDocumentosPiloto(env:NodeJS.ProcessEnv=process.env):ChavesDocumento|null{
  const flag=env.BEBFY_DOCUMENTOS_PILOTO;
- if(flag===undefined||flag==='false')return null;
  const erro=()=>new Error('Configuração do piloto de documentos inválida ou não permitida neste ambiente.');
+ const estrita=env.BEBFY_DOCUMENTOS_CLIENTES_LEITURA_ESTRITA;
+ if(estrita!==undefined&&estrita!=='false'&&(estrita!=='true'||flag!=='true'||env.NODE_ENV!=='test'))throw erro();
+ if(flag===undefined||flag==='false')return null;
  if(flag!=='true'||env.NODE_ENV!=='test')throw erro();
  const versao=env.BEBFY_DOCUMENTOS_VERSAO??'',a=env.BEBFY_DOCUMENTOS_CHAVE??'',b=env.BEBFY_DOCUMENTOS_INDICE??'';
  if(!/^[a-zA-Z0-9_-]{1,32}$/.test(versao)||!(/^[0-9a-f]{64}$/i.test(a))||!(/^[0-9a-f]{64}$/i.test(b))||a.toLowerCase()===b.toLowerCase())throw erro();
