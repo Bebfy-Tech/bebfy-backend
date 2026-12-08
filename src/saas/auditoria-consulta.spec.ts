@@ -26,10 +26,10 @@ describe('Auditoria administrativa',()=>{
   const create=vi.fn().mockResolvedValue({});
   const db={saasAuditoria:{create}} as unknown as PrismaService;
   const interceptor=new SaasAuditInterceptor(db);
-  const req={method:'POST',originalUrl:'/saas/admin/funcionarios?token=secreto',body:{nome:'Valor privado',senha:'secreto',token:'secreto'},params:{},saasUser:{id:'a'}};
+  const req={method:'POST',route:{path:'/saas/admin/funcionarios/:id'},originalUrl:'/saas/admin/funcionarios/valor-privado?token=secreto',body:{nome:'Valor privado',senha:'secreto',token:'secreto'},params:{},saasUser:{id:'a'}};
   const ctx={switchToHttp:()=>({getRequest:()=>req})} as unknown as ExecutionContext;
   await lastValueFrom(interceptor.intercept(ctx,{handle:()=>of({id:123,senha:'segredo'})}));
-  expect(create).toHaveBeenCalledWith({data:{operadorId:'a',metodo:'POST',rota:'/saas/admin/funcionarios',campos:['nome'],recursoId:'123'}});
+  expect(create).toHaveBeenCalledWith({data:{operadorId:'a',metodo:'POST',rota:'/saas/admin/funcionarios/:id',campos:['nome'],recursoId:'123'}});
   await expect(lastValueFrom(interceptor.intercept(ctx,{handle:()=>throwError(()=>new Error('erro'))}))).rejects.toThrow('erro');
   expect(create).toHaveBeenCalledTimes(1);
  });

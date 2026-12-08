@@ -1,6 +1,7 @@
 import { CallHandler, ExecutionContext, Injectable, Logger, NestInterceptor } from '@nestjs/common';
 import { Observable, mergeMap } from 'rxjs';
 import { PrismaService } from '../core/prisma/prisma.service';
+import {rotaSegura} from '../common/filters/safe-error-log';
 
 @Injectable()
 export class SaasAuditInterceptor implements NestInterceptor {
@@ -9,7 +10,7 @@ export class SaasAuditInterceptor implements NestInterceptor {
 
   intercept(context: ExecutionContext, next: CallHandler): Observable<unknown> {
     const req = context.switchToHttp().getRequest<{
-      method: string; originalUrl: string; body?: Record<string, unknown>;
+      method: string; route?:{path?:unknown}; body?: Record<string, unknown>;
       params?: Record<string, string>; saasUser?: { id: string };
     }>();
     if (!['POST', 'PATCH', 'PUT', 'DELETE'].includes(req.method) || !req.saasUser?.id) {
@@ -17,8 +18,8 @@ export class SaasAuditInterceptor implements NestInterceptor {
     }
     const actor = req.saasUser.id;
     const metodo = req.method;
-    // Audit only the static controller/handler names, never untrusted URL parameters.
-    const rota = (context.getClass().name+'/'+context.getHandler().name).slice(0,250);
+    // Preserve the route format but never persist substituted URL parameters.
+    const rota = rotaSegura(req);
     // Log only top-level field names. Never persist any credential or payload value.
     const campos = Object.keys(req.body || {})
       .filter(name => /^[a-zA-Z][a-zA-Z0-9_]{0,59}$/.test(name) && !/senha|password|secret|token|jwt|credential|authorization/i.test(name))
