@@ -1,7 +1,7 @@
 import {Prisma,PrismaClient} from '@prisma/client';
 import {chavesDocumentosPiloto} from './documento-piloto';
 import {abrirDocumento,indiceDocumento,protegerDocumento} from './documento-criptografia';
-import type {EscopoDocumento} from './documento-criptografia';
+import type {ChavesDocumento,EscopoDocumento} from './documento-criptografia';
 import {acumularDocumento,contagensVazias} from './documento-inventario';
 import {validarDocumento} from '../../varejo/clientes/documento';
 
@@ -12,6 +12,12 @@ export async function migrarDocumentosPiloto(db:PrismaClient,empresaId:number,ap
  if(!k||!Number.isSafeInteger(empresaId)||empresaId<=0||typeof aplicar!=='boolean')throw Error('Migração piloto indisponível ou seleção inválida.');
  return db.$transaction(async tx=>{
   if(!aplicar)await tx.$executeRaw`SET TRANSACTION READ ONLY`;
+  return verificarBackfill(tx,empresaId,k,aplicar);
+ },{isolationLevel:Prisma.TransactionIsolationLevel.Serializable,timeout:120000});
+}
+
+// Internal shared verifier: the caller owns the transaction and its isolation.
+export async function verificarBackfill(tx:Prisma.TransactionClient,empresaId:number,k:ChavesDocumento,aplicar=false){
   const e=await tx.empresa.findUnique({where:{id:empresaId},select:{id:true,cnpj:true}});
   if(!e)throw Error('Empresa não localizada.');
   const [clientes,funcionarios,fornecedores,config,protegidos]=await Promise.all([
@@ -71,5 +77,4 @@ export async function migrarDocumentosPiloto(db:PrismaClient,empresaId:number,ap
    }
   }
   return resultado;
- },{isolationLevel:Prisma.TransactionIsolationLevel.Serializable,timeout:120000});
 }
