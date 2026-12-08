@@ -44,3 +44,11 @@ Execução 48152363678 aprovada no commit 76e340e5762cfc48d4f3ecbd705f354bba91c7
 ## Segundo ensaio — ampliação controlada
 
 Dois perfis fixos em jobs independentes, cada um com seu próprio banco descartável. O perfil baseline mantém a carga original; extended usa 5.000 produtos por empresa (10.000 totais), 40 vendas por empresa (80 totais), até oito vendas simultâneas e dez rodadas de consultas. Cadastro em lotes de até 500 registros, mesmas asserções de integridade, p50/p95/máximo e artefatos separados. Sem teste externo ou dados reais. O limite de carga foi escolhido para comparar uma escala maior sem alegar capacidade máxima, e a validação ainda está pendente.
+
+## Resultado do segundo ensaio
+
+Execução 48152926565: ambos os perfis aprovados. Baseline p50/p95 (ms): busca 14,69/31,67; catálogo 1.000 62,08/93,24; venda 41,52/74,12; listagem de vendas 3,51/4,35; caixa 6,16/8,15. Extended: busca 13,45/24,30; catálogo 5.000 276,29/327,80; venda 47,61/76,18; listagem de vendas 5,02/5,59; caixa 6,54/8,22. A listagem integral cresceu aproximadamente 4,45x em p50 com cinco vezes mais produtos: avaliar paginação de servidor e payload na UX09, preservando busca do PDV e contratos existentes. Jobs independentes; tempos variáveis, sem garantia de produção.
+
+## Terceiro ensaio — estoque e financeiro B2B
+
+Amplia os mesmos perfis, depois dos cenários de varejo, com 20/100 lotes por empresa e 100/1.000 títulos parcialmente baixados por empresa. Mede histórico de lotes e consulta de crédito pelo serviço de domínio, confirma soma física, exposição, crédito disponível e rejeição de vínculos entre empresas. Dados sintéticos inseridos como fixtures, não teste do fluxo de criação de títulos ou reserva de pedidos. As consultas têm concorrência limitada e não alteram a política de crédito. Resultado ainda pendente.

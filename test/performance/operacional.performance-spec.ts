@@ -6,6 +6,8 @@ import {PrismaClient,FormaPagamento} from '@prisma/client';
 import {ProdutosService} from '../../src/produtos/produtos.service';
 import {VendasService} from '../../src/varejo/vendas/vendas.service';
 import {CaixaService} from '../../src/varejo/caixa/caixa.service';
+import {EstoqueAvancadoService} from '../../src/produtos/estoque-avancado/estoque-avancado.service';
+import {analisarCredito} from '../../src/atacado/credito-operacional';
 
 // A deliberately bounded synthetic workload, only on the disposable CI DB.
 const db=new URL(process.env.DATABASE_URL||'postgresql://invalid/invalid');
@@ -30,7 +32,7 @@ function report(){
   const q=(p:number)=>Number(sorted[Math.max(0,Math.ceil(p*sorted.length)-1)].toFixed(2));
   return [name,{samples:sorted.length,p50Ms:q(.5),p95Ms:q(.95),maxMs:q(1)}];
  }));
- console.log('BEBFY_P07_BASELINE '+JSON.stringify({profile,productsPerTenant:workload.productsPerTenant,tenants:2,salesPerTenant:workload.salesPerTenant,maxConcurrentSales:2*workload.salesPerBatchPerTenant,stats}));
+ console.log('BEBFY_P07_BASELINE '+JSON.stringify({profile,productsPerTenant:workload.productsPerTenant,tenants:2,salesPerTenant:workload.salesPerTenant,maxConcurrentSales:2*workload.salesPerBatchPerTenant,lotsPerTenant:profile==='extended'?100:20,receivablesPerTenant:profile==='extended'?1000:100,stats}));
 }
 type Fixture={empresaId:number;funcionarioId:string;caixaId:string;produtoId:number};
 const fixtures:Fixture[]=[];
@@ -81,4 +83,42 @@ describe('P07 — carga sintética e integridade operacional',()=>{
    expect(Number(fechamento.quebraDeCaixa)).toBe(0);
   }
  },60000);
+ it('mede histórico de lotes e crédito B2B com dados sintéticos segregados',async()=>{
+  const estoque=new EstoqueAvancadoService(prisma as any);
+  const lotesPorEmpresa=profile==='extended'?100:20;
+  const titulosPorEmpresa=profile==='extended'?1000:100;
+  const posicoes=[];
+  for(const f of fixtures){
+   const deposito=await prisma.deposito.create({data:{empresaId:f.empresaId,codigo:'QA-P07',nome:'Depósito sintético'}});
+   const produto=await prisma.produto.create({data:{empresaId:f.empresaId,nome:'Produto com lotes P07',estoqueAtual:lotesPorEmpresa,precoVendaVarejo:10}});
+   await prisma.saldoDeposito.upsert({where:{empresaId_depositoId_produtoId:{empresaId:f.empresaId,depositoId:deposito.id,produtoId:produto.id}},create:{empresaId:f.empresaId,depositoId:deposito.id,produtoId:produto.id,quantidade:lotesPorEmpresa},update:{quantidade:lotesPorEmpresa}});
+   await prisma.loteProduto.createMany({data:Array.from({length:lotesPorEmpresa},(_,n)=>({empresaId:f.empresaId,depositoId:deposito.id,produtoId:produto.id,numeroLote:'QA-'+n,quantidade:1,dataVencimento:new Date('2099-01-01')}))});
+   const cliente=await prisma.cliente.create({data:{empresaId:f.empresaId,nome:'Cliente sintético B2B',modalidadeCredito:'LIMITADO',limiteCredito:100000}});
+   const perfil=await prisma.perfilClienteB2B.create({data:{empresaId:f.empresaId,clienteId:cliente.id}});
+   for(let offset=0;offset<titulosPorEmpresa;offset+=100){
+    await prisma.contaReceber.createMany({data:Array.from({length:Math.min(100,titulosPorEmpresa-offset)},(_,n)=>({empresaId:f.empresaId,clienteId:cliente.id,descricao:'Título sintético '+(offset+n),valor:10,valorBaixado:2,dataVencimento:new Date('2099-01-01')}))});
+   }
+   posicoes.push({f,depositoId:deposito.id,produtoId:produto.id,perfilId:perfil.id,ator:{id:f.funcionarioId,funcionarioId:f.funcionarioId,cargo:'GERENTE'}});
+  }
+  for(let rodada=0;rodada<workload.readRounds;rodada++){
+   await Promise.all(posicoes.flatMap(p=>[
+    timed('estoque_historico_lotes',()=>estoque.historico(p.f.empresaId,p.ator,p.depositoId,p.produtoId)).then(r=>{
+     expect(r.lotes).toHaveLength(lotesPorEmpresa);
+     expect(r.lotes.every(l=>l.empresaId===p.f.empresaId&&l.produtoId===p.produtoId&&l.depositoId===p.depositoId)).toBe(true);
+     expect(r.lotes.reduce((n,l)=>n+l.quantidade,0)).toBe(lotesPorEmpresa);
+    }),
+    timed('credito_b2b_titulos',()=>prisma.$transaction(tx=>analisarCredito(tx,p.f.empresaId,p.perfilId,100))).then(r=>{
+     expect(r.perfilId).toBe(p.perfilId);
+     expect(r.quantidadeTitulos).toBe(titulosPorEmpresa);
+     expect(Number(r.titulos)).toBe(8*titulosPorEmpresa);
+     expect(Number(r.disponivel)).toBe(100000-8*titulosPorEmpresa);
+     expect(r.aprovavel).toBe(true);
+    })
+   ]));
+  }
+  const [a,b]=posicoes;
+  await expect(estoque.historico(a.f.empresaId,a.ator,b.depositoId,b.produtoId)).rejects.toThrow();
+  await expect(prisma.$transaction(tx=>analisarCredito(tx,a.f.empresaId,b.perfilId,100))).rejects.toThrow();
+ },60000);
+
 });
