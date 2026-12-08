@@ -94,6 +94,8 @@ jobs:
           npm run dev:create-test-company
       - name: Inventory legacy documents without exposing personal data
         run: npm run security:audit-documents
+      - name: Inventory possible historical document copies (counts only)
+        run: npm run security:audit-document-history
       - name: Install matching PostgreSQL 16 client
         run: |
           sudo apt-get update
