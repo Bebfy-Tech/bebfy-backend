@@ -72,8 +72,16 @@ export class FornecedoresService{
     dados.cnpj=doc;dados.tipoPessoa=tipo;
    }
    const chaves=chavesDocumentosPiloto();
+   // Reconfirming the same document can repair a missing or damaged protected copy.
+   // This does not authorize changing the historical supplier's fiscal identity.
+   const reconfirmado=!!chaves&&!alterado&&dto.cnpj!==undefined;
+   if(reconfirmado){
+    const doc=documentoFornecedor(dto.cnpj!,tipo);
+    const duplicado=await buscarFornecedorDocumento(tx,empresaId,doc);
+    if(!duplicado||duplicado.id!==id)throw new ConflictException('Documento inconsistente ou duplicado. Revise o cadastro.');
+   }
    const f=await tx.fornecedor.update({where:{id,empresaId},data:dados});
-   if(chaves&&alterado)await sincronizarDocumentoPiloto(tx,{empresaId,campo:'FORNECEDOR',registroId:id},f.cnpj,chaves);
+   if(chaves&&(alterado||reconfirmado))await sincronizarDocumentoPiloto(tx,{empresaId,campo:'FORNECEDOR',registroId:id},f.cnpj,chaves);
    return f;
   });
  }

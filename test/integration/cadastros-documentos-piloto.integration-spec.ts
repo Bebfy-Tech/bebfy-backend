@@ -40,7 +40,21 @@ describe('Escrita dupla de fornecedores e funcionários',()=>{
    const salvo=await db.documentoProtegido.findUniqueOrThrow({where});
    await db.documentoProtegido.update({where,data:{indice:'0'.repeat(64)}});
    await expect(fornecedores.ficha(empresaId,f.id,false)).rejects.toThrow('Documento protegido indisponível');
-   await db.documentoProtegido.update({where,data:{indice:salvo.indice}});
+   const nota=await db.notaFiscal.create({data:{empresaId,fornecedorId:f.id,chaveAcesso:'4'.repeat(44),numeroNota:'QA-1',valorTotal:10,dataEmissao:new Date()}});
+   try{
+    await expect(fornecedores.update(empresaId,f.id,{cnpj:outroCpf})).rejects.toThrow('Documento de fornecedor com histórico não pode ser alterado');
+    await fornecedores.update(empresaId,f.id,{razaoSocial:'Fornecedor QA revisado'});
+    expect((await db.documentoProtegido.findUniqueOrThrow({where})).indice).toBe('0'.repeat(64));
+    await expect(fornecedores.findOne(empresaId,f.id)).rejects.toThrow('Documento protegido indisponível');
+    await fornecedores.update(empresaId,f.id,{cnpj:cpf});
+    expect((await fornecedores.findOne(empresaId,f.id)).cnpj).toBe(cpf);
+    expect((await ler('FORNECEDOR',f.id)).indice).toBe(salvo.indice);
+    await db.documentoProtegido.delete({where});
+    await expect(fornecedores.findOne(empresaId,f.id)).rejects.toThrow('Documento protegido indisponível');
+    await fornecedores.update(empresaId,f.id,{cnpj:cpf});
+    expect((await fornecedores.findOne(empresaId,f.id)).cnpj).toBe(cpf);
+    expect(await db.notaFiscal.findUniqueOrThrow({where:{id:nota.id}})).toEqual(nota);
+   }finally{await db.notaFiscal.delete({where:{id:nota.id}});}
   }finally{vi.stubEnv('BEBFY_DOCUMENTOS_LEITURA_ESTRITA','false');}
   await fornecedores.remove(empresaId,f.id);
   expect((await ler('FORNECEDOR',f.id)).valor).toBe(cpf);
