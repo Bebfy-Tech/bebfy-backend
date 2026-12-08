@@ -1,4 +1,5 @@
 import type {Prisma} from '@prisma/client';
+import {configuracaoChavesPorArquivo} from './documento-cofre-arquivo';
 import {protegerDocumento,indiceDocumento,abrirDocumento} from './documento-criptografia';
 import type {ChavesDocumento,EscopoDocumento} from './documento-criptografia';
 
@@ -9,6 +10,7 @@ export function chavesDocumentosPiloto(env:NodeJS.ProcessEnv=process.env):Chaves
  for(const estrita of [env.BEBFY_DOCUMENTOS_CLIENTES_LEITURA_ESTRITA,env.BEBFY_DOCUMENTOS_LEITURA_ESTRITA])if(estrita!==undefined&&estrita!=='false'&&(estrita!=='true'||flag!=='true'||env.NODE_ENV!=='test'))throw erro();
  if(flag===undefined||flag==='false')return null;
  if(flag!=='true'||env.NODE_ENV!=='test')throw erro();
+ env=configuracaoChavesPorArquivo(env);
  const versao=env.BEBFY_DOCUMENTOS_VERSAO??'',a=env.BEBFY_DOCUMENTOS_CHAVE??'',b=env.BEBFY_DOCUMENTOS_INDICE??'';
  if(!/^[a-zA-Z0-9_-]{1,32}$/.test(versao)||!(/^[0-9a-f]{64}$/i.test(a))||!(/^[0-9a-f]{64}$/i.test(b))||a.toLowerCase()===b.toLowerCase())throw erro();
  const anteriores=new Map<string,Buffer>();
