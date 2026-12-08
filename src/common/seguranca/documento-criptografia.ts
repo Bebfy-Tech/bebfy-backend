@@ -1,13 +1,14 @@
 import {createCipheriv,createDecipheriv,createHmac,randomBytes,timingSafeEqual} from 'node:crypto';
 import {normalizarDocumento,validarDocumento} from '../../varejo/clientes/documento';
 
-export type EscopoDocumento={empresaId:number;campo:'CLIENTE'|'FUNCIONARIO'|'FORNECEDOR'|'EMPRESA'|'CONFIG_GLOBAL'};
+export type EscopoDocumento={empresaId:number;campo:'CLIENTE'|'FUNCIONARIO'|'FORNECEDOR'|'EMPRESA'|'CONFIG_GLOBAL';registroId?:string};
 export type ChavesDocumento={versao:string;criptografia:Buffer;indice:Buffer};
 const campos=['CLIENTE','FUNCIONARIO','FORNECEDOR','EMPRESA','CONFIG_GLOBAL'];
 const erro=()=>new Error('Proteção de documento inválida ou indisponível.');
 function contexto(s:EscopoDocumento){
  if(!Number.isSafeInteger(s.empresaId)||s.empresaId<=0||!campos.includes(s.campo))throw erro();
- return 'bebfy:documento:v1:'+s.empresaId+':'+s.campo;
+ if(s.registroId!==undefined&&!/^[a-zA-Z0-9_-]{1,64}$/.test(s.registroId))throw erro();
+ return 'bebfy:documento:v1:'+s.empresaId+':'+s.campo+(s.registroId===undefined?'':':registro:'+s.registroId);
 }
 function validarChaves(k:ChavesDocumento){
  if(!/^[a-zA-Z0-9_-]{1,32}$/.test(k.versao)||!Buffer.isBuffer(k.criptografia)||!Buffer.isBuffer(k.indice)||k.criptografia.length!==32||k.indice.length!==32||timingSafeEqual(k.criptografia,k.indice))throw erro();
@@ -25,7 +26,10 @@ export function protegerDocumento(valor:string,s:EscopoDocumento,k:ChavesDocumen
 }
 export function indiceDocumento(valor:string,s:EscopoDocumento,k:ChavesDocumento){
  validarChaves(k);
- return createHmac('sha256',k.indice).update(contexto(s)+'\0'+normalizado(valor)).digest('hex');
+ contexto(s);
+ // Company documents retain global uniqueness; all other searches are scoped by tenant.
+ const escopo=s.campo==='EMPRESA'?0:s.empresaId;
+ return createHmac('sha256',k.indice).update('bebfy:documento:v1:'+escopo+':'+s.campo+'\0'+normalizado(valor)).digest('hex');
 }
 export function abrirDocumento(envelope:string,s:EscopoDocumento,k:ChavesDocumento){
  try{

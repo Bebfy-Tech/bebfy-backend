@@ -142,6 +142,7 @@ model Empresa {
   pedidosAtacado PedidoAtacado[]
   motoristasAtacado MotoristaAtacado[]
   veiculosAtacado VeiculoAtacado[]
+  documentosProtegidos DocumentoProtegido[]
   @@map("empresas")
  cargasAtacado CargaAtacado[]
  equipamentosComodato EquipamentoComodato[]
@@ -2235,3 +2236,16 @@ model VersaoIdentidadeVisual {
  @@id([empresaId,revisao])
  @@index([empresaId,publicadoEm])
 }
+
+ // Transitional storage. Not joined into ordinary customer/staff API responses.
+ model DocumentoProtegido {
+   empresaId Int
+   empresa Empresa @relation(fields:[empresaId],references:[id],onDelete:Cascade)
+   campo String @db.VarChar(20)
+   registroId String @db.VarChar(64)
+   escopoIndice Int
+   envelope String @db.VarChar(160)
+   indice String @db.Char(64)
+   @@id([empresaId,campo,registroId])
+   @@unique([campo,escopoIndice,indice])
+ }
