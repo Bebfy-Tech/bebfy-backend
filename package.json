@@ -27,7 +27,8 @@
     "dev:provision-saas-admins": "ts-node scripts/provision-saas-admins.ts",
     "setup:saas-admins": "prisma migrate deploy && prisma generate && ts-node scripts/provision-saas-admins.ts",
     "security:migrate-documents-pilot": "ts-node scripts/migrate-documents-pilot.ts",
-    "security:rotate-documents-pilot": "ts-node scripts/rotate-documents-pilot.ts"
+    "security:rotate-documents-pilot": "ts-node scripts/rotate-documents-pilot.ts",
+    "security:rotate-document-index-pilot": "ts-node scripts/rotate-document-index-pilot.ts"
   },
   "prisma": {
     "seed": "ts-node prisma/seed.ts"
