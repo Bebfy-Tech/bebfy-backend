@@ -1,5 +1,5 @@
 import type {Prisma} from '@prisma/client';
-import {protegerDocumento} from './documento-criptografia';
+import {protegerDocumento,indiceDocumento,abrirDocumento} from './documento-criptografia';
 import type {ChavesDocumento,EscopoDocumento} from './documento-criptografia';
 
 // Explicitly test-only while the legacy readers and other writers remain unchanged.
@@ -18,4 +18,15 @@ export async function sincronizarDocumentoPiloto(tx:Prisma.TransactionClient,s:E
  const protegido=protegerDocumento(valor,s,k);
  const dados={...protegido,escopoIndice:campo==='EMPRESA'?0:empresaId};
  await tx.documentoProtegido.upsert({where:{empresaId_campo_registroId:{empresaId,campo,registroId}},create:{empresaId,campo,registroId,...dados},update:dados});
+}
+
+// Authenticated index lookup for a single tenant and field. A matching index alone is insufficient.
+export async function localizarDocumentoPiloto(tx:Prisma.TransactionClient,s:Omit<EscopoDocumento,'registroId'|'campo'>&{campo:'CLIENTE'|'FORNECEDOR'|'FUNCIONARIO'},valor:string,k:ChavesDocumento){
+ const indice=indiceDocumento(valor,s,k);
+ const r=await tx.documentoProtegido.findUnique({where:{campo_escopoIndice_indice:{campo:s.campo,escopoIndice:s.empresaId,indice}}});
+ if(!r)return null;
+ if(r.empresaId!==s.empresaId)throw Error('Documento protegido inconsistente.');
+ const doc=abrirDocumento(r.envelope,{...s,registroId:r.registroId},k);
+ if(indiceDocumento(doc,s,k)!==indice)throw Error('Documento protegido inconsistente.');
+ return {registroId:r.registroId,documento:doc};
 }

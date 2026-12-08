@@ -114,3 +114,7 @@ As operações de criação e alteração explícita de documento em Fornecedore
 ### Piloto SaaS e configuração da distribuidora
 
 O provisionamento SaaS grava as três cópias protegidas (EMPRESA, CONFIG_GLOBAL e FUNCIONARIO responsável) na mesma transação. Edições explícitas de documentos e a criação de configurações comerciais/impressão sincronizam a cópia correspondente. A unicidade global da empresa e a unicidade por tenant do funcionário permanecem. A flag continua exclusiva de teste; validação de dígitos verificadores no provisionamento é aplicada no piloto. Outros escritores, inclusive importação XML e scripts de provisionamento, ainda precisam ser revisados. Os documentos anteriores não foram migrados.
+
+### Consulta autenticada no piloto de login
+
+Para CPF válido, o login em NODE_ENV=test com a flag ligada consulta primeiro o índice HMAC do tenant e valida a autenticidade do envelope no contexto do registro. Enquanto existir escrita dupla, exige também correspondência do CPF atual no cadastro e rejeita ambiguidade com código de outro operador. CPF sem cópia protegida continua utilizando o fluxo legado; inconsistências de registros protegidos não liberam acesso. O código do operador, senha bcrypt, sessão única, primeiro acesso e guardas existentes continuam exigidos. O índice não substitui a senha. Recuperação de senha e validação gerencial reutilizam a mesma resolução de usuário. Ainda não é uma leitura independente do texto legado e não autoriza ativação em produção.

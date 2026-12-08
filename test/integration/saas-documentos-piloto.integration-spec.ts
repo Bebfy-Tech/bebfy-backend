@@ -19,7 +19,7 @@ describe('Documentos protegidos: provisionamento e configuração',()=>{
   vi.stubEnv('BEBFY_DOCUMENTOS_INDICE',randomBytes(32).toString('hex'));
   planoId=(await db.plano.create({data:{nome:'Plano QA '+randomUUID(),precoMensal:89}})).id;
  });
- afterAll(async()=>{try{await db.empresa.deleteMany({where:{id:{in:ids}}});if(planoId)await db.plano.delete({where:{id:planoId}});}finally{vi.unstubAllEnvs();await db.$disconnect();}});
+ afterAll(async()=>{try{await db.unidadeMedida.deleteMany({where:{empresaId:{in:ids}}});await db.empresa.deleteMany({where:{id:{in:ids}}});if(planoId)await db.plano.delete({where:{id:planoId}});}finally{vi.unstubAllEnvs();await db.$disconnect();}});
  async function ler(empresaId:number,campo:'EMPRESA'|'CONFIG_GLOBAL'|'FUNCIONARIO',registroId:string){
   const s={empresaId,campo,registroId};
   const r=await db.documentoProtegido.findUniqueOrThrow({where:{empresaId_campo_registroId:s}});

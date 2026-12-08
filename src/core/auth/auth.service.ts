@@ -13,6 +13,8 @@ import { AlterarSenhaPrimeiroAcessoDto } from './dto/alterar-senha-primeiro-aces
 import { AlterarSenhaDto } from './dto/alterar-senha.dto';
 import { AtualizarMeuPerfilDto } from './dto/atualizar-meu-perfil.dto';
 import { ConfirmarRecuperacaoSenhaDto } from './dto/recuperar-senha.dto';
+import {chavesDocumentosPiloto,localizarDocumentoPiloto} from '../../common/seguranca/documento-piloto';
+import {validarDocumento} from '../../varejo/clientes/documento';
 
 @Injectable()
 export class AuthService {
@@ -55,6 +57,25 @@ export class AuthService {
   private async usuarioPorLogin(login: string, empresaId: number) {
     const codigoNumero = Number(login);
     const isNumero = /^\d+$/.test(login) && Number.isSafeInteger(codigoNumero) && codigoNumero<=2147483647 && codigoNumero>0;
+    const chaves=chavesDocumentosPiloto();
+    // Keep legacy numeric operator codes and non-migrated CPF accounts working.
+    let cpfValido=false;
+    if(chaves&&/^\d{11}$/.test(login)){try{cpfValido=validarDocumento(login)===login;}catch{/* Legacy login is still supported. */}}
+    if(chaves&&cpfValido){
+      try{
+        const localizado=await localizarDocumentoPiloto(this.prisma,{empresaId,campo:'FUNCIONARIO'},login,chaves);
+        if(localizado){
+          // During dual-write, authenticate only if the source record still agrees with the envelope.
+          const usuario=await this.prisma.usuario.findFirst({where:{ativo:true,funcionario:{id:localizado.registroId,ativo:true,empresaId,cpf:login}},include:{funcionario:{include:{empresa:true}}}});
+          if(!usuario)return null;
+          if(isNumero&&await this.prisma.funcionario.findFirst({where:{empresaId,ativo:true,codigo:codigoNumero,id:{not:localizado.registroId},usuario:{is:{ativo:true}}},select:{id:true}}))return null;
+          return usuario;
+        }
+        const antigo=await this.prisma.usuario.findFirst({where:{ativo:true,funcionario:{ativo:true,empresaId,OR:[...(isNumero?[{codigo:codigoNumero}]:[]),{cpf:login}]}},include:{funcionario:{include:{empresa:true}}}});
+        if(antigo&&antigo.funcionario.cpf===login&&await this.prisma.documentoProtegido.findUnique({where:{empresaId_campo_registroId:{empresaId,campo:'FUNCIONARIO',registroId:antigo.funcionarioId}},select:{registroId:true}}))return null;
+        return antigo;
+      }catch{this.logger.warn('Consulta de documento protegido indisponível.');return null;}
+    }
     return this.prisma.usuario.findFirst({
       where: {
         ativo: true,
