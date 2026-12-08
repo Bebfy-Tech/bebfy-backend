@@ -143,6 +143,19 @@ describe('Importação XML: documentos protegidos no piloto',()=>{
    expect(await db.fornecedor.count({where:{empresaId}})).toBe(2);
    expect(await db.notaFiscal.count({where:{empresaId}})).toBe(2);
    expect((await db.produto.findUniqueOrThrow({where:{id:produto.id}})).estoqueAtual).toBe(19);
+   // Strict preview and confirmation require both authenticated source documents.
+   const strict=entrada(emitente,'8'.repeat(44));
+   vi.stubEnv('BEBFY_DOCUMENTOS_LEITURA_ESTRITA','true');
+   await expect(service.preview(empresaId,strict.xml)).rejects.toThrow('Documento protegido indisponível');
+   const es={empresaId,campo:'EMPRESA' as const,registroId:String(empresaId)};
+   await db.documentoProtegido.create({data:{...es,escopoIndice:0,...protegerDocumento('11222333000181',es,chavesDocumentosPiloto()!)}});
+   expect((await service.preview(empresaId,strict.xml)).fornecedorExistente?.id).toBe(f.id);
+   await db.documentoProtegido.update({where:{empresaId_campo_registroId:s},data:{indice:'0'.repeat(64)}});
+   await expect(service.confirmar(empresaId,strict)).rejects.toThrow();
+   expect(await db.notaFiscal.count({where:{empresaId}})).toBe(2);
+   expect((await db.produto.findUniqueOrThrow({where:{id:produto.id}})).estoqueAtual).toBe(19);
+   await db.documentoProtegido.update({where:{empresaId_campo_registroId:s},data:{indice:protegido.indice}});
+   expect((await service.confirmar(empresaId,strict)).itensImportados).toBe(1);
   }finally{
    try{if(empresaId){
     const ids=(await db.notaFiscal.findMany({where:{empresaId},select:{id:true}})).map(n=>n.id);

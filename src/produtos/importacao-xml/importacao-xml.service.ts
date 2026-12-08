@@ -1,7 +1,9 @@
 import {consultarModulos} from '../../common/modulos/plano-modulos';
 import { buscarFornecedorDocumento, documentoFornecedor } from '../fornecedores/documento-fornecedor';
-import {chavesDocumentosPiloto,sincronizarDocumentoPiloto} from '../../common/seguranca/documento-piloto';
-import { BadRequestException, ConflictException, Injectable } from '@nestjs/common';
+import {Prisma} from '@prisma/client';
+import {consultarComProtecao,lerEmpresasPiloto,lerCadastrosPiloto,leituraEstritaPiloto} from '../../common/seguranca/documento-leitura';
+import {chavesDocumentosPiloto,sincronizarDocumentoPiloto,localizarDocumentoPiloto} from '../../common/seguranca/documento-piloto';
+import { BadRequestException, ConflictException, Injectable, ServiceUnavailableException } from '@nestjs/common';
 import { XMLParser, XMLValidator } from 'fast-xml-parser';
 import { PrismaService } from '../../core/prisma/prisma.service';
 import { XmlConfirmDto } from './importacao-xml.dto';
@@ -56,20 +58,37 @@ export class ImportacaoXmlService {
     return {chave,numero,data,valor,fornecedor:{cnpj:emitCnpj,razaoSocial:str(inf.emit.xNome)},destinatarioCnpj:cnpj(inf.dest?.CNPJ),itens};
   }
 
+  private async conferirDocumentos(tx:Prisma.TransactionClient,empresaId:number,empresa:{id:number;cnpj:string|null}|null,fornecedor:Awaited<ReturnType<typeof buscarFornecedorDocumento>>,emitente:string,destinatario:string){
+    const k=chavesDocumentosPiloto();
+    let documento=empresa?.cnpj;
+    if(k&&leituraEstritaPiloto()){
+      if(!empresa)throw new BadRequestException('Distribuidora não localizada.');
+      documento=(await lerEmpresasPiloto(tx,[empresa],k))[0].cnpj;
+      const localizado=await localizarDocumentoPiloto(tx,{empresaId,campo:'FORNECEDOR'},emitente,k);
+      if(fornecedor){
+        await lerCadastrosPiloto(tx,empresaId,'FORNECEDOR',[fornecedor],f=>f.cnpj,(f,cnpj)=>({...f,cnpj}),k);
+        if(localizado?.registroId!==fornecedor.id)throw new ServiceUnavailableException('Documento protegido indisponível. Contate o administrador.');
+      }else if(localizado)throw new ServiceUnavailableException('Documento protegido indisponível. Contate o administrador.');
+    }
+    if(documento&&cnpj(documento)!==destinatario)throw new BadRequestException('O destinatário da NF-e deve corresponder ao CNPJ desta distribuidora.');
+  }
+
   async preview(empresaId:number,xml:string) {
     const nf=this.parse(xml);
     if(chavesDocumentosPiloto())documentoFornecedor(nf.fornecedor.cnpj,'JURIDICA');
+    return consultarComProtecao(this.prisma,async(tx)=>{
     const [empresa,fornecedor,existente,produtos]=await Promise.all([
-      this.prisma.empresa.findUnique({where:{id:empresaId},select:{cnpj:true}}),
-      buscarFornecedorDocumento(this.prisma,empresaId,nf.fornecedor.cnpj),
-      this.prisma.notaFiscal.findUnique({where:{empresaId_chaveAcesso:{empresaId,chaveAcesso:nf.chave}},select:{id:true}}),
-      this.prisma.produto.findMany({where:{empresaId,ativo:true},select:{id:true,nome:true,codigoBarras:true,estoqueAtual:true}}),
+      tx.empresa.findUnique({where:{id:empresaId},select:{id:true,cnpj:true}}),
+      buscarFornecedorDocumento(tx,empresaId,nf.fornecedor.cnpj),
+      tx.notaFiscal.findUnique({where:{empresaId_chaveAcesso:{empresaId,chaveAcesso:nf.chave}},select:{id:true}}),
+      tx.produto.findMany({where:{empresaId,ativo:true},select:{id:true,nome:true,codigoBarras:true,estoqueAtual:true}}),
     ]);
-    if (empresa?.cnpj && cnpj(empresa.cnpj)!==nf.destinatarioCnpj) throw new BadRequestException('O destinatário da NF-e deve corresponder ao CNPJ desta distribuidora.');
+    await this.conferirDocumentos(tx,empresaId,empresa,fornecedor,nf.fornecedor.cnpj,nf.destinatarioCnpj);
     if (existente) throw new ConflictException('Esta NF-e já foi importada para esta distribuidora.');
     if(fornecedor&&!fornecedor.ativo)throw new BadRequestException('Fornecedor inativo. Reative o cadastro antes de importar.');
     return {...nf,data:nf.data.toISOString(),fornecedorExistente:fornecedor?{id:fornecedor.id,razaoSocial:fornecedor.razaoSocial}:null,produtos,
       itens:nf.itens.map(item=>({...item,produtoSugeridoId:item.ean?produtos.find(p=>p.codigoBarras===item.ean)?.id??null:null}))};
+    });
   }
 
   async confirmar(empresaId:number,dto:XmlConfirmDto) {
@@ -88,6 +107,10 @@ export class ImportacaoXmlService {
         if((await consultarModulos(tx,empresaId)).MULTI_DEPOSITOS)throw new BadRequestException('Importação direta de XML indisponível com múltiplos depósitos. Registre o recebimento de compra com depósito de destino.');
         if(await tx.recebimentoCompra.findFirst({where:{empresaId,chaveNfe:nf.chave}}))throw new ConflictException('NF-e já registrada em recebimento manual.');
         let fornecedor=await buscarFornecedorDocumento(tx,empresaId,nf.fornecedor.cnpj);
+        if(leituraEstritaPiloto()){
+          const empresa=await tx.empresa.findUnique({where:{id:empresaId},select:{id:true,cnpj:true}});
+          await this.conferirDocumentos(tx,empresaId,empresa,fornecedor,nf.fornecedor.cnpj,nf.destinatarioCnpj);
+        }
         if(fornecedor){const lock=await tx.fornecedor.updateMany({where:{id:fornecedor.id,empresaId,ativo:true,cnpj:fornecedor.cnpj},data:{ativo:true}});if(!lock.count)throw new BadRequestException('Fornecedor alterado ou inativo. Atualize a prévia.');}
         if(!fornecedor) fornecedor=await tx.fornecedor.create({data:{
           empresaId,cnpj:nf.fornecedor.cnpj,razaoSocial:nf.fornecedor.razaoSocial || 'Fornecedor do XML'
