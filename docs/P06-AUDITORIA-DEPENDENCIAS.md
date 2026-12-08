@@ -14,3 +14,9 @@ Reavaliar alertas restantes, particularmente a cadeia NestJS, middleware HTTP, d
 ## Resultado do primeiro lote
 
 Pipeline 48140795942 aprovado, com regressões de atacado, instalação e testes completos. Lockfile de artefato 16203654183 conferido por identidade Git 6c0c8235687f57b367777177cd36ef1e2979a2c3. Atualizações aplicadas: cross-spawn 7.1.2, fast-xml-parser 5.12.1, fast-xml-builder 1.3.2, xml-naming 0.3.1 e terser 5.51.4. Resultado do candidato: 34 ocorrências no total (3 críticas, 12 altas, 16 moderadas, 3 baixas); 13 no conjunto de produção (7 altas, 6 moderadas). O bloqueio de produção permanece.
+
+## Segundo lote — revisão de qualidade do candidato
+
+O ensaio 48142694004 passou em compilação e regressões e reduziu as ocorrências de produção para 7 moderadas e nenhuma alta/crítica no candidato. O artefato 16208770500, porém, inclui lodash 4.18.0 explicitamente marcado como bad release pelo registro npm. Esse candidato não será aplicado. O próximo ensaio rejeita versões descontinuadas novas, verifica origem e integridade dos pacotes alterados, registra as diferenças e os hashes Git, e repete os testes. Não confundir aprovação do ensaio com atualização definitiva da branch.
+
+Frontend: a auditoria 48142972285 confirma zero ocorrências altas/críticas e nove moderadas no conjunto completo; nenhuma ocorrência nas dependências de produção.

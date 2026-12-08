@@ -19,6 +19,14 @@ function versions(name){
  assert.ok(Array.isArray(data)&&data.every(x=>typeof x==='string'));
  return data.filter(x=>/^\d+\.\d+\.\d+$/.test(x)).map(x=>({v:x,n:x.split('.').map(Number)}));
 }
+function nonDeprecated(name,version){
+ const p=spawnSync('npm',['view',name+'@'+version,'version','deprecated','--json','--registry=https://registry.npmjs.org'],{encoding:'utf8',timeout:60000,maxBuffer:1024*1024});
+ if(p.error||p.status!==0)throw Error('Registry metadata unavailable for '+name+'@'+version);
+ const data=JSON.parse(p.stdout);
+ assert.equal(data.version,version,'Unexpected registry version');
+ if(data.deprecated){console.log('Skipping deprecated candidate:',name,version);return false;}
+ return true;
+}
 const manifest=JSON.parse(readFileSync('package.json','utf8'));
 manifest.overrides??={};
 let count=0;
@@ -26,7 +34,9 @@ for(const [name,rule] of Object.entries(updates)){
  const valid=versions(name).filter(x=>x.n[0]===rule.major&&compare(x.n,rule.min)>=0).sort((a,b)=>compare(a.n,b.n));
  if(!valid.length){console.log('No same-major patched candidate:',name);continue;}
  // Limit the override to the affected HTTP/runtime dependency chains.
- const v=valid[0].v;
+ const selected=valid.find(x=>nonDeprecated(name,x.v));
+ if(!selected){console.log('No non-deprecated patched candidate:',name);continue;}
+ const v=selected.v;
  const parents={
   'body-parser':['@nestjs/platform-express','express'],
   multer:['@nestjs/platform-express'],

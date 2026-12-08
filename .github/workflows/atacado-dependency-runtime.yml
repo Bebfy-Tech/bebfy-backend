@@ -6,6 +6,8 @@ on:
       - refactor/atacado-backend
     paths:
       - '.github/workflows/atacado-dependency-runtime.yml'
+      - 'scripts/trial-runtime-dependencies.mjs'
+      - 'scripts/review-dependency-candidate.mjs'
   workflow_dispatch:
 
 permissions:
@@ -45,6 +47,7 @@ jobs:
           node scripts/trial-compatible-dependencies.mjs before
           node scripts/trial-runtime-dependencies.mjs
           npm install --package-lock-only --ignore-scripts --no-audit --no-fund
+          node scripts/review-dependency-candidate.mjs
           node scripts/trial-compatible-dependencies.mjs after
       - name: Validate candidate lockfile
         run: |
@@ -65,6 +68,10 @@ jobs:
           BEBFY_CREDITO_B2B_ENABLED: 'true'
           BEBFY_COMODATO_ENABLED: 'true'
         run: npx vitest run --config vitest.config.comercial.ts
+      - name: Verify final candidate identity
+        run: |
+          node scripts/review-dependency-candidate.mjs
+          git hash-object package.json package-lock.json
       - name: Preserve validated manifest and lockfile for review
         uses: actions/upload-artifact@v4
         with:
