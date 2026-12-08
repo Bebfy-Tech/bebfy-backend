@@ -20,10 +20,10 @@ export class IdentidadeVisualService{
  async publico(e:number|undefined){
   if(!e)throw new NotFoundException('Empresa não localizada.');
   // Resolve only through the active tenant from TenantMiddleware; never accept a company ID from the caller.
-  const empresa=await this.db.empresa.findUnique({where:{id:e},select:{id:true,nomeFantasia:true,slug:true,status:true,testeAte:true,inadimplente:true,liberacaoFinanceiraAte:true,identidadeVisual:true}});
+  const empresa=await this.db.empresa.findUnique({where:{id:e},select:{id:true,nomeFantasia:true,slug:true,subdominio:true,status:true,testeAte:true,inadimplente:true,liberacaoFinanceiraAte:true,identidadeVisual:true}});
   if(!empresa||!['ATIVA','EM_TESTE'].includes(empresa.status)||empresa.status==='EM_TESTE'&&empresa.testeAte&&empresa.testeAte.getTime()<=Date.now()||empresa.inadimplente&&(!empresa.liberacaoFinanceiraAte||empresa.liberacaoFinanceiraAte.getTime()<=Date.now()))throw new NotFoundException('Empresa indisponível.');
   const {revisao:_,...visual}=identidadeResposta(empresa.identidadeVisual);
-  return {empresaId:empresa.id,nomeFantasia:empresa.nomeFantasia,slug:empresa.slug,...visual};
+  return {empresaId:empresa.id,nomeFantasia:empresa.nomeFantasia,slug:empresa.slug,subdominio:empresa.subdominio,...visual};
  }
  async salvar(e:number,ator:string,body:unknown){
   const {revisao,dados}=prepararEdicaoIdentidade(body);

@@ -7,7 +7,7 @@ import {aparenciaPadrao} from './aparencia-avancada-regras';
 const token='8bd8dd20-43cb-4c4f-a16b-99b6e5931dc0';
 const config={corPrincipal:'#123ABC',corSecundaria:'#FFCC00',tema:'CLARO',aparencia:aparenciaPadrao()};
 const published=(empresaId:number,corPrincipal='#32DCA0')=>({empresaId,...config,corPrincipal,logoJpeg:null,usarLogoImpressao:false,ativos:{},revisao:1,atualizadoPor:'qa',atualizadoEm:new Date('2026-01-01')});
-const empresa=(id:number)=>({id,nomeFantasia:'Empresa '+id,slug:'empresa-'+id,status:'ATIVA',testeAte:null,inadimplente:false,liberacaoFinanceiraAte:null,identidadeVisual:published(id,id===1?'#123ABC':'#445566')});
+const empresa=(id:number)=>({id,nomeFantasia:'Empresa '+id,slug:'empresa-'+id,subdominio:'loja-'+id,status:'ATIVA',testeAte:null,inadimplente:false,liberacaoFinanceiraAte:null,identidadeVisual:published(id,id===1?'#123ABC':'#445566')});
 function fixture(){
  const tx={
   empresa:{findUnique:vi.fn().mockImplementation(async ({where}:{where:{id:number}})=>[1,2].includes(where.id)?empresa(where.id):null)},
@@ -23,7 +23,7 @@ describe('Identidade visual: limites do serviço e ciclo editorial',()=>{
  it('consulta exclusivamente o tenant resolvido e não expõe revisão ou rascunho publicamente',async()=>{
   const {svc,tx}=fixture();
   const a=await svc.publico(1),b=await svc.publico(2);
-  expect(a).toMatchObject({empresaId:1,corPrincipal:'#123ABC'});
+  expect(a).toMatchObject({empresaId:1,slug:'empresa-1',subdominio:'loja-1',corPrincipal:'#123ABC'});
   expect(b).toMatchObject({empresaId:2,corPrincipal:'#445566'});
   expect(a).not.toHaveProperty('revisao');expect(a).not.toHaveProperty('rascunho');
   expect(tx.empresa.findUnique.mock.calls.map(([x])=>x.where.id)).toEqual([1,2]);
