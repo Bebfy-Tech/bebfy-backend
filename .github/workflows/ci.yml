@@ -26,6 +26,8 @@ jobs:
         run: npm run lint
       - name: Unit tests
         run: npm test
+      - name: Unit test coverage
+        run: npm run test:cov
       - name: E2E tests
         env:
           JWT_SECRET: ci-test-only-not-a-production-secret-at-least-32-characters

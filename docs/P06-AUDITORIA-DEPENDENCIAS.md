@@ -22,3 +22,7 @@ O ensaio 48142694004 passou em compilação e regressões e reduziu as ocorrênc
 Frontend: a auditoria 48142972285 confirma zero ocorrências altas/críticas e nove moderadas no conjunto completo; nenhuma ocorrência nas dependências de produção.
 
 Ensaio 48143934192 interrompido antes da instalação: a consulta npm view com múltiplos campos não retornou o objeto esperado quando o campo deprecated estava ausente. Consultar o metadado completo da versão exata e validar nome, versão e tipo de deprecated, mantendo a rejeição de releases descontinuados. O CI geral 48143934195 permaneceu aprovado.
+
+## Lotes runtime e ferramentas de teste — integração
+
+Os ensaios revisados 48145005964 e 48145450816 foram aprovados. O lote runtime usa body-parser 1.20.9, multer 2.5.0, lodash 4.18.1, js-yaml 4.3.2 e qs 6.16.1, com overrides limitados às cadeias afetadas. O lote de ferramentas alinha vitest e @vitest/coverage-v8 em 4.1.12. Os hashes Git dos dois manifestos e lockfiles candidatos foram reproduzidos e conferidos com os logs dos pipelines. As diferenças dos lockfiles incidem em caminhos disjuntos; foram combinadas sobre a mesma base. A combinação ainda requer validação integral, incluindo cobertura, auditoria e testes PostgreSQL. Não declarar a aprovação conjunta antes dos resultados. No frontend, o lockfile do ensaio 48145208841 (zero ocorrências na auditoria) foi incorporado no commit df1a71f0cfb2a8702dc7cd018b4c9fc9ef8b82c9, com hash Git idêntico ao candidato.
