@@ -3,6 +3,7 @@ import * as bcrypt from 'bcrypt';
 import { MODULOS_PADRAO } from '../src/common/modulos/plano-modulos';
 import { inicializarCadastros } from '../src/financeiro/cadastros-padroes';
 import { inicializarUnidades } from '../src/produtos/unidades-medida';
+import {impedirSeedLegadoNoPiloto} from '../src/common/seguranca/documento-piloto';
 
 const prisma = new PrismaClient();
 const nome = 'bebfyBDteste';
@@ -19,6 +20,7 @@ async function main() {
     throw new Error('Cadastro exclusivo de desenvolvimento/homologação. Defina BEBFY_ALLOW_TEST_COMPANY=true.');
   }
 
+  impedirSeedLegadoNoPiloto();
   const cnpj = obrigatoria('BEBFY_TEST_CNPJ').replace(/\D/g, '');
   const cpf = obrigatoria('BEBFY_TEST_OWNER_CPF').replace(/\D/g, '');
   const email = obrigatoria('BEBFY_TEST_OWNER_EMAIL').toLowerCase();

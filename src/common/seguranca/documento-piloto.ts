@@ -49,3 +49,9 @@ export async function localizarDocumentoPiloto(tx:Prisma.TransactionClient,s:Omi
  if(indiceDocumento(doc,s,k)!==indice)throw Error('Documento protegido inconsistente.');
  return {registroId:r.registroId,documento:doc};
 }
+
+// The demonstration scripts bypass domain services and may contain invalid fixtures.
+// They must never introduce unprotected legacy documents into an active pilot.
+export function impedirSeedLegadoNoPiloto(env:NodeJS.ProcessEnv=process.env){
+ if(chavesDocumentosPiloto(env))throw Error('Seed legado indisponível durante o piloto de documentos.');
+}
