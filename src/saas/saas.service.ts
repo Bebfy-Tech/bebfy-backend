@@ -17,6 +17,7 @@ import { CriarChamadoSaasDto, AtualizarChamadoSaasDto } from './dto/chamado-saas
 import { AtualizarEmpresaSaasDto } from './dto/atualizar-empresa-saas.dto';
 import { CriarPlanoDto, AtualizarPlanoDto } from './dto/criar-plano.dto';
 import * as bcrypt from 'bcrypt';
+import {consultarComProtecao,lerEmpresasPiloto,lerEmpresaDetalhadaPiloto} from '../common/seguranca/documento-leitura';
 import {chavesDocumentosPiloto,sincronizarDocumentoPiloto} from '../common/seguranca/documento-piloto';
 import {validarDocumento} from '../varejo/clientes/documento';
 
@@ -419,12 +420,14 @@ export class SaasService {
         funcionarios:{where:{cargo:'PROPRIETARIO'},orderBy:[{ativo:'desc'},{criadoEm:'asc'},{id:'asc'}],take:1,select:{id:true,nome:true,usuario:{select:{email:true,ativo:true}}}},
         _count:{select:{funcionarios:true,produtos:true,vendas:true,clientes:true}}
       }});
-      return {itens,total,pagina:atual,limite};
+      const k=chavesDocumentosPiloto();
+      return {itens:k?await lerEmpresasPiloto(tx,itens,k):itens,total,pagina:atual,limite};
     },{isolationLevel:Prisma.TransactionIsolationLevel.RepeatableRead});
   }
 
   async listarEmpresas() {
-    return this.prisma.empresa.findMany({
+    return consultarComProtecao(this.prisma,async(tx,k)=>{
+    const empresas=await tx.empresa.findMany({
       include: {
         plano: true,
         modulosAtivos: true,
@@ -434,10 +437,12 @@ export class SaasService {
       },
       orderBy: { criadoEm: 'desc' },
     });
+    return k?lerEmpresasPiloto(tx,empresas,k):empresas;
+    });
   }
 
-  async buscarEmpresaPorId(id: number) {
-    const empresa = await this.prisma.empresa.findUnique({
+  private async empresaCadastro(tx:Prisma.TransactionClient,id:number) {
+    const empresa = await tx.empresa.findUnique({
       where: { id },
       include: {
         plano: true,
@@ -463,9 +468,15 @@ export class SaasService {
     return empresa;
   }
 
+  async buscarEmpresaPorId(id:number){
+    return consultarComProtecao(this.prisma,async(tx,k)=>{
+      const e=await this.empresaCadastro(tx,id);
+      return k?lerEmpresaDetalhadaPiloto(tx,e,k):e;
+    });
+  }
 
   async editarEmpresa(id: number, dto: AtualizarEmpresaSaasDto) {
-    const empresa = await this.buscarEmpresaPorId(id);
+    const empresa = await this.empresaCadastro(this.prisma,id);
     const responsavel = empresa.funcionarios[0];
     const chaves=chavesDocumentosPiloto();
     if(chaves){

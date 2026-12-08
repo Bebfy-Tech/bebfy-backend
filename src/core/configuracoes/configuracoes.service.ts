@@ -5,7 +5,8 @@ import { ConfiguracaoDto, exigirEditor, podeEditarConfiguracao } from './configu
 import { resolverModulos } from '../../common/modulos/plano-modulos';
 import { ImpressaoDto, perfisValidos } from './impressao-regras';
 import {chavesDocumentosPiloto,sincronizarDocumentoPiloto} from '../../common/seguranca/documento-piloto';
-const select={id:true,nomeFantasia:true,razaoSocial:true,cnpj:true,slug:true,subdominio:true,status:true,plano:{select:{nome:true,modulosPadrao:true}},modulosAtivos:{select:{modulo:true,ativo:true}},config:{select:{telefone:true,endereco:true,mensagemComprovante:true,obrigarCpfClienteVenda:true,atualizadoEm:true}}} as const;
+import {consultarComProtecao,lerEmpresasPiloto,lerDocumentosPiloto,leituraEstritaPiloto} from '../../common/seguranca/documento-leitura';
+const select={id:true,nomeFantasia:true,razaoSocial:true,cnpj:true,slug:true,subdominio:true,status:true,plano:{select:{nome:true,modulosPadrao:true}},modulosAtivos:{select:{modulo:true,ativo:true}},config:{select:{id:true,cnpj:true,telefone:true,endereco:true,mensagemComprovante:true,obrigarCpfClienteVenda:true,atualizadoEm:true}}} as const;
 type Dados=Prisma.EmpresaGetPayload<{select:typeof select}>;
 function apresentar(e:Dados,cargo:string){
  return {empresa:{id:e.id,nomeFantasia:e.nomeFantasia,razaoSocial:e.razaoSocial,cnpj:e.cnpj,slug:e.subdominio||e.slug,status:e.status,plano:e.plano?.nome??null},config:{telefone:e.config?.telefone??'',endereco:e.config?.endereco??'',mensagemComprovante:e.config?.mensagemComprovante??'',obrigarCpfClienteVenda:e.config?.obrigarCpfClienteVenda??false,revisao:e.config?.atualizadoEm.toISOString()??null},modulos:resolverModulos(e),podeEditar:podeEditarConfiguracao(cargo)};
@@ -35,7 +36,13 @@ export class ConfiguracoesService{
  async operacao(empresaId:number){const c=await this.prisma.configGlobal.findUnique({where:{empresaId},select:{obrigarCpfClienteVenda:true}});return {obrigarCpfClienteVenda:c?.obrigarCpfClienteVenda??false};}
  async consultar(empresaId:number,cargo:string){
   if(!['PROPRIETARIO','ADMINISTRADOR','GERENTE'].includes(cargo))throw new ForbiddenException('Configurações da empresa restritas a gestores.');
-  const e=await this.prisma.empresa.findUnique({where:{id:empresaId},select});if(!e)throw new NotFoundException('Empresa não encontrada.');return apresentar(e,cargo);
+  return consultarComProtecao(this.prisma,async(tx,k)=>{
+   const e=await tx.empresa.findUnique({where:{id:empresaId},select});if(!e)throw new NotFoundException('Empresa não encontrada.');
+   if(!k)return apresentar(e,cargo);
+   const [empresa]=await lerEmpresasPiloto(tx,[e],k);
+   if(e.config)await lerDocumentosPiloto(tx,'CONFIG_GLOBAL',[{empresaId,registroId:e.config.id,documento:e.config.cnpj}],k,leituraEstritaPiloto());
+   return apresentar(empresa,cargo);
+  });
  }
  async salvar(empresaId:number,usuarioId:string,dto:ConfiguracaoDto){
   try{return await this.prisma.$transaction(async tx=>{

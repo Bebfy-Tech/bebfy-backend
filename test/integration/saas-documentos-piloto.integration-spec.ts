@@ -36,6 +36,19 @@ describe('Documentos protegidos: provisionamento e configuração',()=>{
   expect(await ler(id,'EMPRESA',String(id))).toBe(cpf);
   expect(await ler(id,'CONFIG_GLOBAL',cfg.id)).toBe(cpf);
   expect(await ler(id,'FUNCIONARIO',r.responsavel.id)).toBe(outroCpf);
+  vi.stubEnv('BEBFY_DOCUMENTOS_LEITURA_ESTRITA','true');
+  try{
+   const detalhe=await saas.buscarEmpresaPorId(id);
+   expect(detalhe.cnpj).toBe(cpf);expect(detalhe.config?.cnpj).toBe(cpf);
+   expect(detalhe.funcionarios[0].cpf).toBe(outroCpf);
+   expect(detalhe).not.toHaveProperty('envelope');
+   expect((await configuracoes.consultar(id,'PROPRIETARIO')).empresa.cnpj).toBe(cpf);
+   await db.configGlobal.update({where:{empresaId:id},data:{cnpj:doc}});
+   await expect(saas.buscarEmpresaPorId(id)).rejects.toThrow('Documento protegido indisponível');
+   await expect(configuracoes.consultar(id,'PROPRIETARIO')).rejects.toThrow('Documento protegido indisponível');
+   await saas.editarEmpresa(id,{documento:cpf});
+   expect((await saas.buscarEmpresaPorId(id)).config?.cnpj).toBe(cpf);
+  }finally{vi.stubEnv('BEBFY_DOCUMENTOS_LEITURA_ESTRITA','false');}
   await expect(saas.editarEmpresa(id,{documento:'11111111111'})).rejects.toThrow();
   expect((await db.empresa.findUniqueOrThrow({where:{id}})).cnpj).toBe(cpf);
  });

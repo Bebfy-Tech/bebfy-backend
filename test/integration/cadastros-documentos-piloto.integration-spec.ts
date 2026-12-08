@@ -32,6 +32,16 @@ describe('Escrita dupla de fornecedores e funcionários',()=>{
   const a=await ler('FORNECEDOR',f.id);expect(a.valor).toBe(cnpj);
   await fornecedores.update(empresaId,f.id,{cnpj:cpf,tipoPessoa:'FISICA'});
   const b=await ler('FORNECEDOR',f.id);expect(b.valor).toBe(cpf);expect(b.indice).not.toBe(a.indice);
+  vi.stubEnv('BEBFY_DOCUMENTOS_LEITURA_ESTRITA','true');
+  try{
+   expect((await fornecedores.findOne(empresaId,f.id)).cnpj).toBe(cpf);
+   expect((await fornecedores.gestao(empresaId,false)).find(r=>r.id===f.id)?.cnpj).toBe(cpf);
+   const where={empresaId_campo_registroId:{empresaId,campo:'FORNECEDOR',registroId:f.id}};
+   const salvo=await db.documentoProtegido.findUniqueOrThrow({where});
+   await db.documentoProtegido.update({where,data:{indice:'0'.repeat(64)}});
+   await expect(fornecedores.ficha(empresaId,f.id,false)).rejects.toThrow('Documento protegido indisponível');
+   await db.documentoProtegido.update({where,data:{indice:salvo.indice}});
+  }finally{vi.stubEnv('BEBFY_DOCUMENTOS_LEITURA_ESTRITA','false');}
   await fornecedores.remove(empresaId,f.id);
   expect((await ler('FORNECEDOR',f.id)).valor).toBe(cpf);
  });
@@ -42,6 +52,16 @@ describe('Escrita dupla de fornecedores e funcionários',()=>{
   expect((await ler('FUNCIONARIO',f.id)).valor).toBe(outroCpf);
   await expect(funcionarios.update(f.id,{cpf:'11111111111'},empresaId,ator)).rejects.toThrow();
   expect((await db.funcionario.findUniqueOrThrow({where:{id:f.id}})).cpf).toBe(outroCpf);
+  vi.stubEnv('BEBFY_DOCUMENTOS_LEITURA_ESTRITA','true');
+  try{
+   const l=await funcionarios.findOne(f.id,empresaId);
+   expect(l.cpf).toBe(outroCpf);expect(l).not.toHaveProperty('envelope');
+   await expect(funcionarios.findAll(empresaId)).rejects.toThrow('Documento protegido indisponível');
+   await db.funcionario.update({where:{id:f.id},data:{cpf}});
+   await expect(funcionarios.findOne(f.id,empresaId)).rejects.toThrow('Documento protegido indisponível');
+   await funcionarios.update(f.id,{cpf:outroCpf},empresaId,ator);
+   expect((await funcionarios.findOne(f.id,empresaId)).cpf).toBe(outroCpf);
+  }finally{vi.stubEnv('BEBFY_DOCUMENTOS_LEITURA_ESTRITA','false');}
   await funcionarios.remove(f.id,empresaId,ator);
   expect((await ler('FUNCIONARIO',f.id)).valor).toBe(outroCpf);
  });

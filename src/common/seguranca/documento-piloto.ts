@@ -6,8 +6,7 @@ import type {ChavesDocumento,EscopoDocumento} from './documento-criptografia';
 export function chavesDocumentosPiloto(env:NodeJS.ProcessEnv=process.env):ChavesDocumento|null{
  const flag=env.BEBFY_DOCUMENTOS_PILOTO;
  const erro=()=>new Error('Configuração do piloto de documentos inválida ou não permitida neste ambiente.');
- const estrita=env.BEBFY_DOCUMENTOS_CLIENTES_LEITURA_ESTRITA;
- if(estrita!==undefined&&estrita!=='false'&&(estrita!=='true'||flag!=='true'||env.NODE_ENV!=='test'))throw erro();
+ for(const estrita of [env.BEBFY_DOCUMENTOS_CLIENTES_LEITURA_ESTRITA,env.BEBFY_DOCUMENTOS_LEITURA_ESTRITA])if(estrita!==undefined&&estrita!=='false'&&(estrita!=='true'||flag!=='true'||env.NODE_ENV!=='test'))throw erro();
  if(flag===undefined||flag==='false')return null;
  if(flag!=='true'||env.NODE_ENV!=='test')throw erro();
  const versao=env.BEBFY_DOCUMENTOS_VERSAO??'',a=env.BEBFY_DOCUMENTOS_CHAVE??'',b=env.BEBFY_DOCUMENTOS_INDICE??'';

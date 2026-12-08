@@ -6,6 +6,7 @@ import { UpdateFornecedorDto } from './dto/update-fornecedor.dto';
 import { buscarFornecedorDocumento, documentoFornecedor } from './documento-fornecedor';
 import { normalizarDocumento } from '../../varejo/clientes/documento';
 import {chavesDocumentosPiloto,sincronizarDocumentoPiloto} from '../../common/seguranca/documento-piloto';
+import {consultarComProtecao,lerCadastrosPiloto} from '../../common/seguranca/documento-leitura';
 type Tx=Prisma.TransactionClient;
 const opcionais=['nomeFantasia','inscricaoEstadual','telefone','email','endereco','contatoComercial','cep','cidade','uf','segmento','observacao'] as const;
 const pendente=(rows:{valor:Prisma.Decimal;valorBaixado:Prisma.Decimal}[])=>rows.reduce((n,c)=>n.plus(c.valor.minus(c.valorBaixado)),new Prisma.Decimal(0));
@@ -32,10 +33,16 @@ export class FornecedoresService{
    return f;
   });
  }
- async findAll(empresaId:number){return this.prisma.fornecedor.findMany({where:{empresaId,ativo:true},orderBy:{razaoSocial:'asc'}});}
- async findOne(empresaId:number,id:string){const f=await this.prisma.fornecedor.findFirst({where:{id,empresaId}});if(!f)throw new NotFoundException('Fornecedor não encontrado nesta empresa.');return f;}
+ private consultar<T extends {id:string;empresaId:number;cnpj:string}>(empresaId:number,consulta:(tx:Tx)=>Promise<T[]>){
+  return consultarComProtecao(this.prisma,async(tx,k)=>{
+   const rows=await consulta(tx);
+   return k?lerCadastrosPiloto(tx,empresaId,'FORNECEDOR',rows,r=>r.cnpj,(r,cnpj)=>({...r,cnpj}),k):rows;
+  });
+ }
+ async findAll(empresaId:number){return this.consultar(empresaId,tx=>tx.fornecedor.findMany({where:{empresaId,ativo:true},orderBy:{razaoSocial:'asc'}}));}
+ async findOne(empresaId:number,id:string){const [f]=await this.consultar(empresaId,async tx=>{const r=await tx.fornecedor.findFirst({where:{id,empresaId}});return r?[r]:[];});if(!f)throw new NotFoundException('Fornecedor não encontrado nesta empresa.');return f;}
  async gestao(empresaId:number,financeiro:boolean){
-  const fornecedores=await this.prisma.fornecedor.findMany({where:{empresaId},orderBy:{razaoSocial:'asc'},include:{_count:{select:{notasFiscais:true}}}});
+  const fornecedores=await this.consultar(empresaId,tx=>tx.fornecedor.findMany({where:{empresaId},orderBy:{razaoSocial:'asc'},include:{_count:{select:{notasFiscais:true}}}}));
   if(!financeiro)return fornecedores.map(f=>({...f,saldoPendente:null,notasMes:null}));
   const now=new Date(Date.now()-3*3600000),inicio=new Date(Date.UTC(now.getUTCFullYear(),now.getUTCMonth(),1,3)),fim=new Date(Date.UTC(now.getUTCFullYear(),now.getUTCMonth()+1,1,3));
   const [p,n]=await Promise.all([this.prisma.contaPagar.findMany({where:{empresaId,status:'PENDENTE',fornecedorId:{not:null}},select:{fornecedorId:true,valor:true,valorBaixado:true}}),this.prisma.notaFiscal.groupBy({by:['fornecedorId'],where:{empresaId,dataEmissao:{gte:inicio,lt:fim}},_sum:{valorTotal:true}})]);

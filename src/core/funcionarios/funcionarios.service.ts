@@ -9,6 +9,8 @@ import * as bcrypt from 'bcrypt';
 import {chavesDocumentosPiloto,sincronizarDocumentoPiloto} from '../../common/seguranca/documento-piloto';
 import {validarDocumento} from '../../varejo/clientes/documento';
 
+import {consultarComProtecao,lerCadastrosPiloto} from '../../common/seguranca/documento-leitura';
+
 const usuarioSelect = { id: true, email: true, permissoes: true, ativo: true, primeiroAcesso: true, ultimaAtividadeEm: true, sessaoId: true } as const;
 const incluir = { usuario: { select: usuarioSelect } } as const;
 type Ficha = Prisma.FuncionarioGetPayload<{include: typeof incluir}>;
@@ -73,11 +75,17 @@ export class FuncionariosService {
       await this.audit(tx,empresaId,ator,f.id,'FUNCIONARIO_CRIAR');return f;
     });
   }
+  private consultar(empresaId:number,consulta:(tx:Prisma.TransactionClient)=>Promise<Ficha[]>){
+    return consultarComProtecao(this.prisma,async(tx,k)=>{
+      const rows=await consulta(tx);
+      return k?lerCadastrosPiloto(tx,empresaId,'FUNCIONARIO',rows,r=>r.cpf,(r,cpf)=>({...r,cpf}),k):rows;
+    });
+  }
   async findAll(empresaId: number) {
-    return (await this.prisma.funcionario.findMany({where:{empresaId},include:incluir,orderBy:{criadoEm:'desc'}})).map(publico);
+    return (await this.consultar(empresaId,tx=>tx.funcionario.findMany({where:{empresaId},include:incluir,orderBy:{criadoEm:'desc'}}))).map(publico);
   }
   async findOne(id: string, empresaId: number) {
-    const f=await this.prisma.funcionario.findFirst({where:{id,empresaId},include:incluir});
+    const [f]=await this.consultar(empresaId,async tx=>{const r=await tx.funcionario.findFirst({where:{id,empresaId},include:incluir});return r?[r]:[];});
     if(!f)throw new NotFoundException('Funcionário não encontrado nesta empresa.');return publico(f);
   }
   async update(id: string, dto: UpdateFuncionarioDto, empresaId: number, ator: AtorFuncionario) {
