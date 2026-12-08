@@ -90,3 +90,7 @@ de teste: **1 hash bcrypt válido, zero valores inseguros**. Isso não é
 evidência de que o banco real do cliente foi auditado. A execução no
 banco de produção, quando autorizada e com acesso controlado, é
 necessária para avaliar contas legadas.
+
+## Base criptográfica preparada (P05)
+
+O módulo `src/common/seguranca/documento-criptografia.ts` implementa envelope AES-256-GCM, nonce aleatório, autenticação de contexto por empresa/campo/versão e índice HMAC-SHA-256 com chave independente. Os testes exercitam normalização, segregação, adulteração e chaves incorretas. A biblioteca não está conectada às leituras e escritas de produção: nenhuma coluna foi migrada, nenhuma chave foi provisionada e nenhum documento existente foi alterado. A versão do envelope identifica a chave criptográfica; a rotação do índice exigirá estratégia de busca dupla e migração coordenada. O próximo passo é mapear todos os pontos de leitura, escrita e unicidade antes de ativar a migração. Não utilizar esta base como evidência de criptografia em repouso já implantada.
