@@ -118,3 +118,7 @@ O provisionamento SaaS grava as três cópias protegidas (EMPRESA, CONFIG_GLOBAL
 ### Consulta autenticada no piloto de login
 
 Para CPF válido, o login em NODE_ENV=test com a flag ligada consulta primeiro o índice HMAC do tenant e valida a autenticidade do envelope no contexto do registro. Enquanto existir escrita dupla, exige também correspondência do CPF atual no cadastro e rejeita ambiguidade com código de outro operador. CPF sem cópia protegida continua utilizando o fluxo legado; inconsistências de registros protegidos não liberam acesso. O código do operador, senha bcrypt, sessão única, primeiro acesso e guardas existentes continuam exigidos. O índice não substitui a senha. Recuperação de senha e validação gerencial reutilizam a mesma resolução de usuário. Ainda não é uma leitura independente do texto legado e não autoriza ativação em produção.
+
+### Piloto da importação XML ativa
+
+A rota `estoque/importar-xml` valida o CNPJ do emitente no piloto e sincroniza o documento protegido do fornecedor novo ou legado somente na confirmação, dentro da transação que registra a nota, estoque e eventual conta a pagar. A prévia permanece sem escrita. A flag desligada mantém a compatibilidade legada. O serviço antigo NotasFiscaisModule não está importado pelo AppModule e não foi ativado; não reutilizar esse caminho sem revisão. Os scripts de provisionamento, migração de documentos anteriores e remoção das colunas em claro continuam pendentes.

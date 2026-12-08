@@ -2,14 +2,16 @@ import 'reflect-metadata';
 import { describe, expect, it, vi } from 'vitest';
 import { BadRequestException, ConflictException } from '@nestjs/common';
 import { PrismaClient } from '@prisma/client';
-import { randomUUID } from 'node:crypto';
+import { randomUUID,randomBytes } from 'node:crypto';
+import {abrirDocumento,protegerDocumento} from '../../src/common/seguranca/documento-criptografia';
+import {chavesDocumentosPiloto} from '../../src/common/seguranca/documento-piloto';
 import { ImportacaoXmlService } from '../../src/produtos/importacao-xml/importacao-xml.service';
 
-const xml = (quantity='6', cnpjDest='11222333000181') => `<?xml version="1.0" encoding="UTF-8"?>
+const xml = (quantity='6', cnpjDest='11222333000181',emitente='44333222000177',chave='3'.repeat(44)) => `<?xml version="1.0" encoding="UTF-8"?>
 <nfeProc xmlns="http://www.portalfiscal.inf.br/nfe">
-<NFe><infNFe Id="NFe${'3'.repeat(44)}">
+<NFe><infNFe Id="NFe${chave}">
 <ide><mod>55</mod><nNF>1427</nNF><dhEmi>2026-11-09T10:15:00-03:00</dhEmi></ide>
-<emit><CNPJ>44333222000177</CNPJ><xNome>Fornecedor QA</xNome></emit>
+<emit><CNPJ>${emitente}</CNPJ><xNome>Fornecedor QA</xNome></emit>
 <dest><CNPJ>${cnpjDest}</CNPJ></dest>
 <det nItem="1"><prod><cProd>ABC-1</cProd><cEAN>7891234567890</cEAN><xProd>Cerveja 350ml</xProd><qCom>${quantity}</qCom><vUnCom>4.50</vUnCom></prod></det>
 <total><ICMSTot><vNF>27.00</vNF></ICMSTot></total>
@@ -101,4 +103,57 @@ describe('Importação de NF-e XML sem integração externa', () => {
   }
  },60000);
 
+});
+
+describe('Importação XML: documentos protegidos no piloto',()=>{
+ it('mantém prévia sem escrita, sincroniza fornecedores novos e legados, e reverte conflitos',async()=>{
+  const db=new PrismaClient();let empresaId=0;
+  vi.stubEnv('NODE_ENV','test');vi.stubEnv('BEBFY_DOCUMENTOS_PILOTO','true');
+  vi.stubEnv('BEBFY_DOCUMENTOS_VERSAO','qa-v1');
+  vi.stubEnv('BEBFY_DOCUMENTOS_CHAVE',randomBytes(32).toString('hex'));
+  vi.stubEnv('BEBFY_DOCUMENTOS_INDICE',randomBytes(32).toString('hex'));
+  try{
+   empresaId=(await db.empresa.create({data:{nomeFantasia:'XML piloto QA',slug:'xml-piloto-'+randomUUID(),cnpj:'11222333000181'}})).id;
+   const produto=await db.produto.create({data:{empresaId,nome:'Produto QA',estoqueAtual:7}});
+   const service=new ImportacaoXmlService(db as any);
+   const emitente='04252011000110',legado='11222333000181';
+   const entrada=(doc:string,chave:string)=>({xml:xml('6','11222333000181',doc,chave),mapeamentos:[{indice:0,produtoId:produto.id}],gerarContaPagar:false});
+   const a=entrada(emitente,'4'.repeat(44));
+   await service.preview(empresaId,a.xml);
+   expect(await db.fornecedor.count({where:{empresaId}})).toBe(0);
+   expect(await db.documentoProtegido.count({where:{empresaId}})).toBe(0);
+   await service.confirmar(empresaId,a);
+   const f=await db.fornecedor.findFirstOrThrow({where:{empresaId,cnpj:emitente}});
+   const s={empresaId,campo:'FORNECEDOR' as const,registroId:f.id};
+   const protegido=await db.documentoProtegido.findUniqueOrThrow({where:{empresaId_campo_registroId:s}});
+   expect(abrirDocumento(protegido.envelope,s,chavesDocumentosPiloto()!)).toBe(emitente);
+   const antigo=await db.fornecedor.create({data:{empresaId,cnpj:legado,razaoSocial:'Fornecedor legado QA'}});
+   const b=entrada(legado,'5'.repeat(44));
+   await service.confirmar(empresaId,b);
+   const sl={empresaId,campo:'FORNECEDOR' as const,registroId:antigo.id};
+   const pl=await db.documentoProtegido.findUniqueOrThrow({where:{empresaId_campo_registroId:sl}});
+   expect(abrirDocumento(pl.envelope,sl,chavesDocumentosPiloto()!)).toBe(legado);
+   expect(await db.fornecedor.count({where:{empresaId}})).toBe(2);
+   await expect(service.confirmar(empresaId,a)).rejects.toBeInstanceOf(ConflictException);
+   await expect(service.confirmar(empresaId,entrada('11111111111111','6'.repeat(44)))).rejects.toBeInstanceOf(BadRequestException);
+   const docConflito='11444777000161';
+   const sc={empresaId,campo:'FORNECEDOR' as const,registroId:'qa-conflito'};
+   await db.documentoProtegido.create({data:{...sc,escopoIndice:empresaId,...protegerDocumento(docConflito,sc,chavesDocumentosPiloto()!)}});
+   await expect(service.confirmar(empresaId,entrada(docConflito,'7'.repeat(44)))).rejects.toBeInstanceOf(ConflictException);
+   expect(await db.fornecedor.count({where:{empresaId}})).toBe(2);
+   expect(await db.notaFiscal.count({where:{empresaId}})).toBe(2);
+   expect((await db.produto.findUniqueOrThrow({where:{id:produto.id}})).estoqueAtual).toBe(19);
+  }finally{
+   try{if(empresaId){
+    const ids=(await db.notaFiscal.findMany({where:{empresaId},select:{id:true}})).map(n=>n.id);
+    await db.itemNotaFiscal.deleteMany({where:{notaFiscalId:{in:ids}}});
+    await db.contaPagar.deleteMany({where:{empresaId}});
+    await db.notaFiscal.deleteMany({where:{empresaId}});
+    await db.movimentacaoEstoque.deleteMany({where:{empresaId}});
+    await db.produto.deleteMany({where:{empresaId}});
+    await db.fornecedor.deleteMany({where:{empresaId}});
+    await db.empresa.deleteMany({where:{id:empresaId}});
+   }}finally{vi.unstubAllEnvs();await db.$disconnect();}
+  }
+ },60000);
 });

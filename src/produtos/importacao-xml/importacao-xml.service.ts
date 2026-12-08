@@ -1,5 +1,6 @@
 import {consultarModulos} from '../../common/modulos/plano-modulos';
-import { buscarFornecedorDocumento } from '../fornecedores/documento-fornecedor';
+import { buscarFornecedorDocumento, documentoFornecedor } from '../fornecedores/documento-fornecedor';
+import {chavesDocumentosPiloto,sincronizarDocumentoPiloto} from '../../common/seguranca/documento-piloto';
 import { BadRequestException, ConflictException, Injectable } from '@nestjs/common';
 import { XMLParser, XMLValidator } from 'fast-xml-parser';
 import { PrismaService } from '../../core/prisma/prisma.service';
@@ -57,6 +58,7 @@ export class ImportacaoXmlService {
 
   async preview(empresaId:number,xml:string) {
     const nf=this.parse(xml);
+    if(chavesDocumentosPiloto())documentoFornecedor(nf.fornecedor.cnpj,'JURIDICA');
     const [empresa,fornecedor,existente,produtos]=await Promise.all([
       this.prisma.empresa.findUnique({where:{id:empresaId},select:{cnpj:true}}),
       buscarFornecedorDocumento(this.prisma,empresaId,nf.fornecedor.cnpj),
@@ -90,6 +92,9 @@ export class ImportacaoXmlService {
         if(!fornecedor) fornecedor=await tx.fornecedor.create({data:{
           empresaId,cnpj:nf.fornecedor.cnpj,razaoSocial:nf.fornecedor.razaoSocial || 'Fornecedor do XML'
         }});
+        const chaves=chavesDocumentosPiloto();
+        // Existing suppliers, including legacy ones, are synchronized only on confirmation.
+        if(chaves)await sincronizarDocumentoPiloto(tx,{empresaId,campo:'FORNECEDOR',registroId:fornecedor.id},documentoFornecedor(fornecedor.cnpj,'JURIDICA'),chaves);
         const nota=await tx.notaFiscal.create({data:{
           empresaId,chaveAcesso:nf.chave,numeroNota:nf.numero,fornecedorId:fornecedor.id,
           valorTotal:nf.valor,dataEmissao:new Date(nf.data)
