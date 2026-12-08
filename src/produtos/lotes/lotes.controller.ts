@@ -57,6 +57,12 @@ export class LotesController {
     return this.lotesService.findAll(empresaId);
   }
 
+  @Get('produto/:produtoId')
+  @ApiOperation({summary:'Consultar lotes na ficha do produto'})
+  listarProduto(@CurrentTenant() empresaId:number,@Param('produtoId',ParseIntPipe) produtoId:number,@Req() req:any){
+    return this.lotesService.listarProduto(empresaId,produtoId,{funcionarioId:req.user?.funcionarioId,cargo:req.user?.cargo});
+  }
+
   @ApiOperation({
     summary: 'Buscar lote por ID',
     description: 'Retorna os detalhes de um lote específico pelo ID numérico.',

@@ -48,6 +48,23 @@ export class LotesService {
     });
   }
 
+  // Read-only product card: tenant scope, historical purchase supplier, and warehouse consultation access.
+  async listarProduto(empresaId:number,produtoId:number,ator:{funcionarioId?:string;cargo?:string}) {
+    if(!await this.prisma.produto.findFirst({where:{id:produtoId,empresaId},select:{id:true}}))throw new NotFoundException('Produto não encontrado nesta empresa.');
+    const gestor=['PROPRIETARIO','ADMINISTRADOR','GERENTE'].includes(ator.cargo??'');
+    const rows=await this.prisma.loteProduto.findMany({
+      where:{empresaId,produtoId,...(!gestor?{OR:[{depositoId:null}, {deposito:{acessos:{some:{empresaId,funcionarioId:ator.funcionarioId??'',permissoes:{has:'CONSULTAR'}}}}}]}:{})},
+      select:{id:true,numeroLote:true,quantidade:true,avariada:true,quarentena:true,dataVencimento:true,criadoEm:true,
+        deposito:{select:{nome:true}},
+        itemRecebimento:{select:{recebimento:{select:{empresaId:true,compra:{select:{empresaId:true,fornecedorNome:true}}}}}}},
+      orderBy:[{dataVencimento:'asc'},{id:'asc'}],
+    });
+    return rows.map(({itemRecebimento,deposito,...lote})=>{
+      const r=itemRecebimento?.recebimento;
+      return {...lote,deposito:deposito?.nome??null,fornecedor:r?.empresaId===empresaId&&r.compra.empresaId===empresaId?r.compra.fornecedorNome:null};
+    });
+  }
+
   async findAll(empresaId: number) {
     return this.prisma.loteProduto.findMany({
       where: {
