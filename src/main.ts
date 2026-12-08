@@ -3,12 +3,14 @@ import { NestFactory } from '@nestjs/core';
 import { DocumentBuilder, SwaggerModule } from '@nestjs/swagger';
 import { AppModule } from './app.module';
 import { validateEnv } from './common/env/env.schema';
+import {chavesDocumentosPiloto} from './common/seguranca/documento-piloto';
 import { AllExceptionsFilter } from './common/filters/all-exceptions.filter';
 import { PrismaExceptionFilter } from './core/filters/prisma-exception.filter';
 
 async function bootstrap() {
   // 0. Validação estrita das variáveis de ambiente no boot da aplicação
   validateEnv();
+  chavesDocumentosPiloto();
 
   const app = await NestFactory.create(AppModule);
 

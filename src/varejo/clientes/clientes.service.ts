@@ -6,6 +6,7 @@ import { CreateClienteDto } from './dto/create-cliente.dto';
 import { UpdateClienteDto } from './dto/update-cliente.dto';
 import { normalizarDocumento, validarDocumento } from './documento';
 import { configurarCredito } from './credito';
+import {chavesDocumentosPiloto,sincronizarDocumentoPiloto} from '../../common/seguranca/documento-piloto';
 
 @Injectable()
 export class ClientesService {
@@ -30,7 +31,15 @@ export class ClientesService {
  private tratar(e:unknown):never{if(e instanceof Prisma.PrismaClientKnownRequestError&&e.code==='P2002')throw new ConflictException('Já existe um cliente com este CPF/CNPJ nesta empresa.');throw e;}
  async create(empresaId:number,dto:CreateClienteDto){
   const data=await this.dados(empresaId,dto);
-  try{return await this.prisma.cliente.create({data:{...data,nome:data.nome!,empresaId}});}catch(e){this.tratar(e);}
+  try{
+   const chaves=chavesDocumentosPiloto();
+   if(!chaves)return await this.prisma.cliente.create({data:{...data,nome:data.nome!,empresaId}});
+   return await this.prisma.$transaction(async tx=>{
+    const cliente=await tx.cliente.create({data:{...data,nome:data.nome!,empresaId}});
+    await sincronizarDocumentoPiloto(tx,{empresaId,campo:'CLIENTE',registroId:cliente.id},cliente.cpfCnpj,chaves);
+    return cliente;
+   });
+  }catch(e){this.tratar(e);}
  }
  async findAll(empresaId:number){
   return this.prisma.cliente.findMany({where:{empresaId},include:{_count:{select:{vendas:true,fiados:true}}},orderBy:{criadoEm:'desc'}});
@@ -59,7 +68,15 @@ export class ClientesService {
    const doc=normalizarDocumento(atual.cpfCnpj);
    if((doc.length===11&&data.tipoPessoa!==TipoPessoa.FISICA)||(doc.length===14&&data.tipoPessoa!==TipoPessoa.JURIDICA))throw new BadRequestException('Atualize o documento para alterar o tipo de pessoa.');
   }
-  try{return await this.prisma.cliente.update({where:{id,empresaId},data});}catch(e){this.tratar(e);}
+  try{
+   const chaves=chavesDocumentosPiloto();
+   if(!chaves||data.cpfCnpj===undefined)return await this.prisma.cliente.update({where:{id,empresaId},data});
+   return await this.prisma.$transaction(async tx=>{
+    const cliente=await tx.cliente.update({where:{id,empresaId},data});
+    await sincronizarDocumentoPiloto(tx,{empresaId,campo:'CLIENTE',registroId:id},cliente.cpfCnpj,chaves);
+    return cliente;
+   });
+  }catch(e){this.tratar(e);}
  }
  async situacao(empresaId:number,id:string,ativo:boolean){
   // Inactivation is blocked while debts or returnables need settlement.
