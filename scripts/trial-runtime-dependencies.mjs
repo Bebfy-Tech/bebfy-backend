@@ -20,10 +20,13 @@ function versions(name){
  return data.filter(x=>/^\d+\.\d+\.\d+$/.test(x)).map(x=>({v:x,n:x.split('.').map(Number)}));
 }
 function nonDeprecated(name,version){
- const p=spawnSync('npm',['view',name+'@'+version,'version','deprecated','--json','--registry=https://registry.npmjs.org'],{encoding:'utf8',timeout:60000,maxBuffer:1024*1024});
+ const p=spawnSync('npm',['view',name+'@'+version,'--json','--registry=https://registry.npmjs.org'],{encoding:'utf8',timeout:60000,maxBuffer:8*1024*1024});
  if(p.error||p.status!==0)throw Error('Registry metadata unavailable for '+name+'@'+version);
  const data=JSON.parse(p.stdout);
+ assert.ok(data&&typeof data==='object'&&!Array.isArray(data),'Unexpected registry metadata');
+ assert.equal(data.name,name,'Unexpected registry package');
  assert.equal(data.version,version,'Unexpected registry version');
+ assert.ok(data.deprecated===undefined||typeof data.deprecated==='string','Unexpected deprecation metadata');
  if(data.deprecated){console.log('Skipping deprecated candidate:',name,version);return false;}
  return true;
 }

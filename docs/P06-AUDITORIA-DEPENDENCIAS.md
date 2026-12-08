@@ -20,3 +20,5 @@ Pipeline 48140795942 aprovado, com regressões de atacado, instalação e testes
 O ensaio 48142694004 passou em compilação e regressões e reduziu as ocorrências de produção para 7 moderadas e nenhuma alta/crítica no candidato. O artefato 16208770500, porém, inclui lodash 4.18.0 explicitamente marcado como bad release pelo registro npm. Esse candidato não será aplicado. O próximo ensaio rejeita versões descontinuadas novas, verifica origem e integridade dos pacotes alterados, registra as diferenças e os hashes Git, e repete os testes. Não confundir aprovação do ensaio com atualização definitiva da branch.
 
 Frontend: a auditoria 48142972285 confirma zero ocorrências altas/críticas e nove moderadas no conjunto completo; nenhuma ocorrência nas dependências de produção.
+
+Ensaio 48143934192 interrompido antes da instalação: a consulta npm view com múltiplos campos não retornou o objeto esperado quando o campo deprecated estava ausente. Consultar o metadado completo da versão exata e validar nome, versão e tipo de deprecated, mantendo a rejeição de releases descontinuados. O CI geral 48143934195 permaneceu aprovado.
