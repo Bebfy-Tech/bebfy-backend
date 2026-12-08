@@ -1,3 +1,4 @@
+import {consultarComProtecao,lerVinculosDocumentosPiloto} from '../../common/seguranca/documento-leitura';
 import {iniciarOperacao} from '../../common/idempotencia';
 import { formasOperacionais, resolverPagamento } from '../../financeiro/pagamentos-operacionais';
 import {exigirCreditoCompartilhado} from '../../atacado/credito-operacional';
@@ -176,7 +177,7 @@ export class FiadosService {
   }
 
   async findAll(empresaId: number) {
-    return this.prisma.historicoFiado.findMany({
+    return consultarComProtecao(this.prisma,async(tx,k)=>lerVinculosDocumentosPiloto(tx,empresaId,await tx.historicoFiado.findMany({
       where: {
         cliente: {
           empresaId,
@@ -189,7 +190,7 @@ export class FiadosService {
       orderBy: {
         criadoEm: 'desc',
       },
-    });
+    }),k));
   }
 
   async findByCliente(empresaId: number, clienteId: string) {

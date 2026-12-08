@@ -1,3 +1,5 @@
+import {consultarComProtecao,lerDocumentosClientesPiloto,lerVinculosDocumentosPiloto} from '../../common/seguranca/documento-leitura';
+import {chavesDocumentosPiloto} from '../../common/seguranca/documento-piloto';
 import {escolherDeposito,definirDepositoOperacao,saldoOperacao} from '../../produtos/depositos/operacao-deposito';
 import { resolverEmbalagemVenda } from './embalagem-venda';
 import {travarProduto,baixarLotes} from '../../produtos/lotes/rastreabilidade';
@@ -44,7 +46,7 @@ export class VendasService {
     if(op?.recursoId){
       const anterior=await tx.venda.findFirst({where:{id:op.recursoId,empresaId,funcionarioId:createVendaDto.funcionarioId},include:{itens:{include:{produto:true}},pagamentos:true,cliente:true,funcionario:true}});
       if(!anterior)throw new ConflictException('Venda registrada anteriormente e indisponível para consulta.');
-      return anterior;
+      return (await lerVinculosDocumentosPiloto(tx,empresaId,[anterior],chavesDocumentosPiloto()))[0];
     }
     // The same entitlement resolver also protects optional actions inside the PDV.
     const modulos = await consultarModulos(tx, empresaId);
@@ -181,8 +183,10 @@ export class VendasService {
 
       const configVenda = await tx.configGlobal.findUnique({where:{empresaId},select:{obrigarCpfClienteVenda:true}});
       if(configVenda?.obrigarCpfClienteVenda){
-        const cliente = createVendaDto.clienteId ? await tx.cliente.findFirst({where:{id:createVendaDto.clienteId,empresaId,ativo:true},select:{cpfCnpj:true}}) : null;
-        exigirDocumentoVenda(true,cliente?.cpfCnpj);
+        const cliente = createVendaDto.clienteId ? await tx.cliente.findFirst({where:{id:createVendaDto.clienteId,empresaId,ativo:true},select:{id:true,empresaId:true,cpfCnpj:true}}) : null;
+        const k=chavesDocumentosPiloto();
+        const doc=cliente&&k?(await lerDocumentosClientesPiloto(tx,empresaId,[cliente],k,process.env.BEBFY_DOCUMENTOS_CLIENTES_LEITURA_ESTRITA==='true'))[0].cpfCnpj:cliente?.cpfCnpj;
+        exigirDocumentoVenda(true,doc);
       }
       const venda = await tx.venda.create({
         data: {
@@ -305,7 +309,7 @@ export class VendasService {
       }
 
       if(op)await op.registrar(venda.id);
-      return tx.venda.findUnique({
+      const registrada=await tx.venda.findUnique({
         where: { id: venda.id },
         include: {
           itens: { include: { produto: true } },
@@ -314,6 +318,7 @@ export class VendasService {
           funcionario: true,
         },
       });
+      return registrada?(await lerVinculosDocumentosPiloto(tx,empresaId,[registrada],chavesDocumentosPiloto()))[0]:null;
     },{timeout:20000});
   }
 
@@ -342,7 +347,7 @@ export class VendasService {
     });
   }
   async listarPendentesAcertoDelivery(empresaId:number){
-    const vendas=await this.prisma.venda.findMany({where:{empresaId,tipoEntrega:TipoEntrega.DELIVERY,statusAcerto:StatusAcerto.PENDENTE,status:StatusVenda.CONCLUIDA},include:{cliente:true,funcionario:true,entregador:true,pagamentos:true},orderBy:{criadoEm:'desc'}});
+    const vendas=await consultarComProtecao(this.prisma,async(tx,k)=>lerVinculosDocumentosPiloto(tx,empresaId,await tx.venda.findMany({where:{empresaId,tipoEntrega:TipoEntrega.DELIVERY,statusAcerto:StatusAcerto.PENDENTE,status:StatusVenda.CONCLUIDA},include:{cliente:true,funcionario:true,entregador:true,pagamentos:true},orderBy:{criadoEm:'desc'}}),k));
     const formas=resumoDelivery(vendas.flatMap(v=>v.pagamentos));
     return {quantidade:vendas.length,totalPendentes:(formas.DINHEIRO+formas.PIX+formas.CARTAO_CREDITO+formas.CARTAO_DEBITO)/100,dinheiroPendente:formas.DINHEIRO/100,vendas};
   }
@@ -366,7 +371,7 @@ export class VendasService {
   }
 
   async findAll(empresaId: number) {
-    return this.prisma.venda.findMany({
+    return consultarComProtecao(this.prisma,async(tx,k)=>lerVinculosDocumentosPiloto(tx,empresaId,await tx.venda.findMany({
       where: { empresaId },
       include: {
         itens: { include: { produto: true } },
@@ -375,11 +380,12 @@ export class VendasService {
         funcionario: true,
       },
       orderBy: { criadoEm: 'desc' },
-    });
+    }),k));
   }
 
   async findOne(empresaId: number, id: string) {
-    const venda = await this.prisma.venda.findFirst({
+    return consultarComProtecao(this.prisma,async(tx,k)=>{
+    const venda = await tx.venda.findFirst({
       where: { id, empresaId },
       include: {
         itens: { include: { produto: true,lotesBaixados:true } },
@@ -394,7 +400,8 @@ export class VendasService {
       throw new NotFoundException(`Venda com o ID ${id} não foi encontrada nesta empresa.`);
     }
 
-    return venda;
+    return (await lerVinculosDocumentosPiloto(tx,empresaId,[venda],k))[0];
+    });
   }
 
   async cancelarVenda(empresaId: number, id: string) {
@@ -487,7 +494,7 @@ export class VendasService {
       }
 
       // 4. Marca a venda como CANCELADA
-      return tx.venda.update({
+      const cancelada=await tx.venda.update({
         where: { id },
         data: { status: StatusVenda.CANCELADA },
         include: {
@@ -496,6 +503,7 @@ export class VendasService {
           cliente: true,
         },
       });
+      return (await lerVinculosDocumentosPiloto(tx,empresaId,[cancelada],chavesDocumentosPiloto()))[0];
     });
   }
 }

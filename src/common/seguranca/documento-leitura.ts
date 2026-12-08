@@ -63,3 +63,22 @@ export async function consultarComProtecao<T>(db:PrismaClient,consulta:(tx:Prism
   return consulta(tx,k);
  },{isolationLevel:Prisma.TransactionIsolationLevel.RepeatableRead});
 }
+
+type ClienteVinculado={id:string;empresaId:number;cpfCnpj:string|null};
+type FuncionarioVinculado={id:string;empresaId:number;cpf:string};
+type VinculosDocumento={cliente?:ClienteVinculado|null;funcionario?:FuncionarioVinculado|null;entregador?:FuncionarioVinculado|null};
+
+// Resolve only document-bearing relations that the existing endpoint already returned.
+export async function lerVinculosDocumentosPiloto<T extends VinculosDocumento>(tx:Prisma.TransactionClient,empresaId:number,rows:T[],k:ChavesDocumento|null):Promise<T[]>{
+ if(!k)return rows;
+ const clientes=[...new Map(rows.flatMap(r=>r.cliente?[[r.cliente.id,r.cliente] as const]:[])).values()];
+ const funcionarios=[...new Map(rows.flatMap(r=>[r.funcionario,r.entregador].filter((f):f is FuncionarioVinculado=>!!f).map(f=>[f.id,f] as const))).values()];
+ const c=await lerDocumentosClientesPiloto(tx,empresaId,clientes,k,process.env.BEBFY_DOCUMENTOS_CLIENTES_LEITURA_ESTRITA==='true');
+ const f=await lerCadastrosPiloto(tx,empresaId,'FUNCIONARIO',funcionarios,r=>r.cpf,(r,cpf)=>({...r,cpf}),k);
+ const cm=new Map(c.map(x=>[x.id,x.cpfCnpj])),fm=new Map(f.map(x=>[x.id,x.cpf]));
+ return rows.map(r=>({...r,
+  ...(r.cliente?{cliente:{...r.cliente,cpfCnpj:cm.get(r.cliente.id)!}}:{}),
+  ...(r.funcionario?{funcionario:{...r.funcionario,cpf:fm.get(r.funcionario.id)!}}:{}),
+  ...(r.entregador?{entregador:{...r.entregador,cpf:fm.get(r.entregador.id)!}}:{})
+ }));
+}
