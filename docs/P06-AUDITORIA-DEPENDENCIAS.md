@@ -10,3 +10,7 @@ Workflow exclusivo da branch refactor/atacado-backend prepara um lockfile candid
 
 ## Lotes seguintes
 Reavaliar alertas restantes, particularmente a cadeia NestJS, middleware HTTP, documentação Swagger e ferramenta de testes Vitest. Atualizações maiores exigem compatibilidade verificada e testes de regressão; não usar npm audit fix --force. Revisar também dependências de desenvolvimento do frontend. Manter a P06 aberta até resolver ou justificar tecnicamente cada risco residual.
+
+## Resultado do primeiro lote
+
+Pipeline 48140795942 aprovado, com regressões de atacado, instalação e testes completos. Lockfile de artefato 16203654183 conferido por identidade Git 6c0c8235687f57b367777177cd36ef1e2979a2c3. Atualizações aplicadas: cross-spawn 7.1.2, fast-xml-parser 5.12.1, fast-xml-builder 1.3.2, xml-naming 0.3.1 e terser 5.51.4. Resultado do candidato: 34 ocorrências no total (3 críticas, 12 altas, 16 moderadas, 3 baixas); 13 no conjunto de produção (7 altas, 6 moderadas). O bloqueio de produção permanece.
