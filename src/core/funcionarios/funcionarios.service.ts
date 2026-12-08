@@ -6,6 +6,8 @@ import { UpdateFuncionarioDto } from './dto/update-funcionario.dto';
 import { ConfigurarAcessoDto } from './dto/configurar-acesso.dto';
 import { AtorFuncionario, validarHierarquia, validarPermissoes, validarSenhaTemporaria, gestores } from './funcionarios-regras';
 import * as bcrypt from 'bcrypt';
+import {chavesDocumentosPiloto,sincronizarDocumentoPiloto} from '../../common/seguranca/documento-piloto';
+import {validarDocumento} from '../../varejo/clientes/documento';
 
 const usuarioSelect = { id: true, email: true, permissoes: true, ativo: true, primeiroAcesso: true, ultimaAtividadeEm: true, sessaoId: true } as const;
 const incluir = { usuario: { select: usuarioSelect } } as const;
@@ -64,7 +66,10 @@ export class FuncionariosService {
       const cpf=this.limparCpf(dto.cpf),nome=dto.nome.trim();
       if(!nome)throw new BadRequestException('Informe o nome.');
       if(await tx.funcionario.findFirst({where:{empresaId,cpf}}))throw new ConflictException('CPF já cadastrado nesta empresa.');
+      const chaves=chavesDocumentosPiloto();
+      if(chaves)validarDocumento(cpf);
       const f=await tx.funcionario.create({data:{...dto,nome,cpf,empresaId}});
+      if(chaves)await sincronizarDocumentoPiloto(tx,{empresaId,campo:'FUNCIONARIO',registroId:f.id},f.cpf,chaves);
       await this.audit(tx,empresaId,ator,f.id,'FUNCIONARIO_CRIAR');return f;
     });
   }
@@ -85,7 +90,10 @@ export class FuncionariosService {
       if((mudaCargo&&dto.cargo!=='PROPRIETARIO')||dto.ativo===false)await this.protegerProprietario(tx,f,empresaId);
       const dados={...dto,...(dto.cpf!==undefined?{cpf:this.limparCpf(dto.cpf)}:{}),...(dto.nome!==undefined?{nome:dto.nome.trim()}:{} )};
       if(dados.nome!==undefined&&!dados.nome)throw new BadRequestException('Informe o nome.');
-      const atualizado=await tx.funcionario.update({where:{id},data:dados});
+      const chaves=chavesDocumentosPiloto();
+      if(chaves&&dados.cpf!==undefined)validarDocumento(dados.cpf);
+      const atualizado=await tx.funcionario.update({where:{id,empresaId},data:dados});
+      if(chaves&&dados.cpf!==undefined)await sincronizarDocumentoPiloto(tx,{empresaId,campo:'FUNCIONARIO',registroId:id},atualizado.cpf,chaves);
       if(mudaCargo||mudaSituacao)await tx.usuario.updateMany({where:{funcionarioId:id},data:{sessaoId:null,ultimaAtividadeEm:null,...(dto.ativo===false?{ativo:false}:{})}});
       await this.audit(tx,empresaId,ator,id,'FUNCIONARIO_EDITAR');return atualizado;
     });

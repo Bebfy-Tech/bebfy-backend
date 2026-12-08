@@ -5,6 +5,7 @@ import { CreateFornecedorDto } from './dto/create-fornecedor.dto';
 import { UpdateFornecedorDto } from './dto/update-fornecedor.dto';
 import { buscarFornecedorDocumento, documentoFornecedor } from './documento-fornecedor';
 import { normalizarDocumento } from '../../varejo/clientes/documento';
+import {chavesDocumentosPiloto,sincronizarDocumentoPiloto} from '../../common/seguranca/documento-piloto';
 type Tx=Prisma.TransactionClient;
 const opcionais=['nomeFantasia','inscricaoEstadual','telefone','email','endereco','contatoComercial','cep','cidade','uf','segmento','observacao'] as const;
 const pendente=(rows:{valor:Prisma.Decimal;valorBaixado:Prisma.Decimal}[])=>rows.reduce((n,c)=>n.plus(c.valor.minus(c.valorBaixado)),new Prisma.Decimal(0));
@@ -25,7 +26,10 @@ export class FornecedoresService{
   return this.serial(async tx=>{
    if(await buscarFornecedorDocumento(tx,empresaId,cnpj))throw new ConflictException('Já existe um fornecedor com este CPF/CNPJ.');
    if(!dto.razaoSocial?.trim())throw new BadRequestException('Informe o nome do fornecedor.');
-   return tx.fornecedor.create({data:{empresaId,cnpj,tipoPessoa,razaoSocial:dto.razaoSocial.trim(),...Object.fromEntries(opcionais.map(k=>[k,dto[k]?.trim()||null])),cep:dto.cep?.replace(/\D/g,'')||null,ativo:dto.ativo??true}});
+   const chaves=chavesDocumentosPiloto();
+   const f=await tx.fornecedor.create({data:{empresaId,cnpj,tipoPessoa,razaoSocial:dto.razaoSocial.trim(),...Object.fromEntries(opcionais.map(k=>[k,dto[k]?.trim()||null])),cep:dto.cep?.replace(/\D/g,'')||null,ativo:dto.ativo??true}});
+   if(chaves)await sincronizarDocumentoPiloto(tx,{empresaId,campo:'FORNECEDOR',registroId:f.id},f.cnpj,chaves);
+   return f;
   });
  }
  async findAll(empresaId:number){return this.prisma.fornecedor.findMany({where:{empresaId,ativo:true},orderBy:{razaoSocial:'asc'}});}
@@ -60,7 +64,10 @@ export class FornecedoresService{
     const duplicado=await buscarFornecedorDocumento(tx,empresaId,doc);if(duplicado&&duplicado.id!==id)throw new ConflictException('Documento já cadastrado.');
     dados.cnpj=doc;dados.tipoPessoa=tipo;
    }
-   return tx.fornecedor.update({where:{id},data:dados});
+   const chaves=chavesDocumentosPiloto();
+   const f=await tx.fornecedor.update({where:{id,empresaId},data:dados});
+   if(chaves&&alterado)await sincronizarDocumentoPiloto(tx,{empresaId,campo:'FORNECEDOR',registroId:id},f.cnpj,chaves);
+   return f;
   });
  }
  async situacao(empresaId:number,id:string,ativo:boolean){
