@@ -110,3 +110,7 @@ A criação e alteração do CPF/CNPJ do cliente podem sincronizar a tabela prot
 ### Extensão do piloto: fornecedores e funcionários
 
 As operações de criação e alteração explícita de documento em FornecedoresService e FuncionariosService sincronizam a cópia protegida na mesma transação de negócio, preservando hierarquia, auditoria e bloqueio de alteração de fornecedor com histórico. Inativar não apaga o documento protegido. Com a flag de testes ligada, CPF de funcionário novo/alterado deve passar pela validação de dígitos verificadores; sem a flag, as regras legadas são preservadas. O piloto não abrange importação XML, provisionamento SaaS, scripts ou outras origens de escrita. Login e pesquisa ainda leem os campos legados. Não habilitar em produção ou remover os campos legados.
+
+### Piloto SaaS e configuração da distribuidora
+
+O provisionamento SaaS grava as três cópias protegidas (EMPRESA, CONFIG_GLOBAL e FUNCIONARIO responsável) na mesma transação. Edições explícitas de documentos e a criação de configurações comerciais/impressão sincronizam a cópia correspondente. A unicidade global da empresa e a unicidade por tenant do funcionário permanecem. A flag continua exclusiva de teste; validação de dígitos verificadores no provisionamento é aplicada no piloto. Outros escritores, inclusive importação XML e scripts de provisionamento, ainda precisam ser revisados. Os documentos anteriores não foram migrados.

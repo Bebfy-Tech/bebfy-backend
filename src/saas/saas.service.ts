@@ -17,6 +17,8 @@ import { CriarChamadoSaasDto, AtualizarChamadoSaasDto } from './dto/chamado-saas
 import { AtualizarEmpresaSaasDto } from './dto/atualizar-empresa-saas.dto';
 import { CriarPlanoDto, AtualizarPlanoDto } from './dto/criar-plano.dto';
 import * as bcrypt from 'bcrypt';
+import {chavesDocumentosPiloto,sincronizarDocumentoPiloto} from '../common/seguranca/documento-piloto';
+import {validarDocumento} from '../varejo/clientes/documento';
 
 // Never allow a new store to shadow platform/admin, public or app routes.
 const RESERVED_SLUGS = new Set([
@@ -106,6 +108,8 @@ export class SaasService {
     const identidade=dto.identidadeVisual===undefined?null:prepararIdentidade(dto.identidadeVisual);
     if(identidade&&!operadorId)throw new BadRequestException('Identidade visual exige operador administrativo identificado.');
     const documento = dto.documento.replace(/\D/g, '');
+    const chaves=chavesDocumentosPiloto();
+    if(chaves){validarDocumento(documento);if(validarDocumento(dto.cpfResponsavel)?.length!==11)throw new BadRequestException('CPF do responsável inválido.');}
     const subdominio = dto.subdominio.trim().toLowerCase();
     if (RESERVED_SLUGS.has(subdominio)) {
       throw new ConflictException('Esse endereço é reservado pela plataforma Bebfy. Escolha outro identificador.');
@@ -147,7 +151,7 @@ export class SaasService {
       await inicializarCadastros(tx,empresa.id);
       await inicializarUnidades(tx,empresa.id);
       // Plan modules are inherited; EmpresaModulo stores only manual exceptions.
-      await tx.configGlobal.create({
+      const config=await tx.configGlobal.create({
         data: {
           empresaId: empresa.id,
           nomeEmpresa: dto.nome,
@@ -175,6 +179,11 @@ export class SaasService {
         },
         select: { id: true, nome: true, cargo: true, codigo: true },
       });
+      if(chaves){
+        await sincronizarDocumentoPiloto(tx,{empresaId:empresa.id,campo:'EMPRESA',registroId:String(empresa.id)},empresa.cnpj,chaves);
+        await sincronizarDocumentoPiloto(tx,{empresaId:empresa.id,campo:'CONFIG_GLOBAL',registroId:config.id},config.cnpj,chaves);
+        await sincronizarDocumentoPiloto(tx,{empresaId:empresa.id,campo:'FUNCIONARIO',registroId:responsavel.id},dto.cpfResponsavel,chaves);
+      }
       if(operadorId) await tx.saasFinanceiroEvento.create({data:{empresaId:empresa.id,operadorId,acao:'ASSINATURA_CRIADA',descricao:'Plano '+plano.nome+' (#'+plano.id+') · R$ '+plano.precoMensal.toFixed(2)+' / mês · Em teste'}});
       return { empresa, responsavel };
     });
@@ -458,6 +467,11 @@ export class SaasService {
   async editarEmpresa(id: number, dto: AtualizarEmpresaSaasDto) {
     const empresa = await this.buscarEmpresaPorId(id);
     const responsavel = empresa.funcionarios[0];
+    const chaves=chavesDocumentosPiloto();
+    if(chaves){
+      if(dto.documento!==undefined&&!validarDocumento(dto.documento))throw new BadRequestException('Documento da empresa inválido.');
+      if(dto.cpfResponsavel!==undefined&&validarDocumento(dto.cpfResponsavel)?.length!==11)throw new BadRequestException('CPF do responsável inválido.');
+    }
     if ((dto.emailResponsavel || dto.cpfResponsavel || dto.nomeResponsavel || dto.senhaTemporaria) && !responsavel) {
       throw new BadRequestException('Proprietário não localizado; ajuste o cadastro antes de alterar o acesso.');
     }
@@ -471,7 +485,7 @@ export class SaasService {
       if (already) throw new ConflictException('E-mail já cadastrado em outra conta.');
     }
     return this.prisma.$transaction(async tx => {
-      await tx.empresa.update({
+      const atualizada=await tx.empresa.update({
         where: { id },
         data: {
           ...(dto.nomeFantasia !== undefined ? { nomeFantasia: dto.nomeFantasia.trim() } : {}),
@@ -479,27 +493,30 @@ export class SaasService {
           ...(dto.documento !== undefined ? { cnpj: dto.documento } : {}),
         },
       });
+      if(chaves&&dto.documento!==undefined)await sincronizarDocumentoPiloto(tx,{empresaId:id,campo:'EMPRESA',registroId:String(id)},atualizada.cnpj,chaves);
       if (dto.telefone !== undefined || dto.nomeFantasia !== undefined || dto.documento !== undefined) {
-        await tx.configGlobal.upsert({
+        const config=await tx.configGlobal.upsert({
           where: { empresaId: id },
           create: { empresaId: id, nomeEmpresa: dto.nomeFantasia ?? empresa.nomeFantasia,
-            cnpj: dto.documento ?? empresa.cnpj, telefone: dto.telefone },
+            cnpj: atualizada.cnpj, telefone: dto.telefone },
           update: {
             ...(dto.nomeFantasia !== undefined ? { nomeEmpresa: dto.nomeFantasia.trim() } : {}),
             ...(dto.documento !== undefined ? { cnpj: dto.documento } : {}),
             ...(dto.telefone !== undefined ? { telefone: dto.telefone } : {}),
           },
         });
+        if(chaves&&(dto.documento!==undefined||!empresa.config))await sincronizarDocumentoPiloto(tx,{empresaId:id,campo:'CONFIG_GLOBAL',registroId:config.id},config.cnpj,chaves);
       }
       if (responsavel && (dto.nomeResponsavel !== undefined || dto.cpfResponsavel !== undefined || dto.telefone !== undefined)) {
-        await tx.funcionario.update({
-          where: { id: responsavel.id },
+        const funcionario=await tx.funcionario.update({
+          where: { id: responsavel.id,empresaId:id },
           data: {
             ...(dto.nomeResponsavel !== undefined ? { nome: dto.nomeResponsavel.trim() } : {}),
             ...(dto.cpfResponsavel !== undefined ? { cpf: dto.cpfResponsavel } : {}),
             ...(dto.telefone !== undefined ? { telefone: dto.telefone } : {}),
           },
         });
+        if(chaves&&dto.cpfResponsavel!==undefined)await sincronizarDocumentoPiloto(tx,{empresaId:id,campo:'FUNCIONARIO',registroId:funcionario.id},funcionario.cpf,chaves);
       }
       if (responsavel?.usuario && (email || dto.senhaTemporaria)) {
         await tx.usuario.update({
