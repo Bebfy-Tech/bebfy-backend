@@ -10,7 +10,25 @@ export function chavesDocumentosPiloto(env:NodeJS.ProcessEnv=process.env):Chaves
  if(flag!=='true'||env.NODE_ENV!=='test')throw erro();
  const versao=env.BEBFY_DOCUMENTOS_VERSAO??'',a=env.BEBFY_DOCUMENTOS_CHAVE??'',b=env.BEBFY_DOCUMENTOS_INDICE??'';
  if(!/^[a-zA-Z0-9_-]{1,32}$/.test(versao)||!(/^[0-9a-f]{64}$/i.test(a))||!(/^[0-9a-f]{64}$/i.test(b))||a.toLowerCase()===b.toLowerCase())throw erro();
- return {versao,criptografia:Buffer.from(a,'hex'),indice:Buffer.from(b,'hex')};
+ const anteriores=new Map<string,Buffer>();
+ // An explicit, bounded list of old encryption keys, supplied by the secret store.
+ // The index key must remain unchanged during an encryption-key rotation.
+ if(env.BEBFY_DOCUMENTOS_CHAVES_ANTERIORES!==undefined){
+  try{
+   const raw=env.BEBFY_DOCUMENTOS_CHAVES_ANTERIORES;
+   if(raw.length>4096)throw erro();
+   const items:unknown=JSON.parse(raw);
+   if(!Array.isArray(items)||items.length>8)throw erro();
+   const usadas=new Set([a.toLowerCase(),b.toLowerCase()]);
+   for(const item of items){
+    if(!Array.isArray(item)||item.length!==2||typeof item[0]!=='string'||typeof item[1]!=='string')throw erro();
+    const [v,hex]=item;
+    if(!/^[a-zA-Z0-9_-]{1,32}$/.test(v)||!(/^[0-9a-f]{64}$/i.test(hex))||v===versao||anteriores.has(v)||usadas.has(hex.toLowerCase()))throw erro();
+    usadas.add(hex.toLowerCase());anteriores.set(v,Buffer.from(hex,'hex'));
+   }
+  }catch{throw erro();}
+ }
+ return {versao,criptografia:Buffer.from(a,'hex'),indice:Buffer.from(b,'hex'),anteriores};
 }
 export async function sincronizarDocumentoPiloto(tx:Prisma.TransactionClient,s:EscopoDocumento&{registroId:string},valor:string|null,k:ChavesDocumento){
  const {empresaId,campo,registroId}=s;

@@ -2,7 +2,7 @@ import {createCipheriv,createDecipheriv,createHmac,randomBytes,timingSafeEqual} 
 import {normalizarDocumento,validarDocumento} from '../../varejo/clientes/documento';
 
 export type EscopoDocumento={empresaId:number;campo:'CLIENTE'|'FUNCIONARIO'|'FORNECEDOR'|'EMPRESA'|'CONFIG_GLOBAL';registroId?:string};
-export type ChavesDocumento={versao:string;criptografia:Buffer;indice:Buffer};
+export type ChavesDocumento={versao:string;criptografia:Buffer;indice:Buffer;anteriores?:ReadonlyMap<string,Buffer>};
 const campos=['CLIENTE','FUNCIONARIO','FORNECEDOR','EMPRESA','CONFIG_GLOBAL'];
 const erro=()=>new Error('Proteção de documento inválida ou indisponível.');
 function contexto(s:EscopoDocumento){
@@ -34,11 +34,14 @@ export function indiceDocumento(valor:string,s:EscopoDocumento,k:ChavesDocumento
 export function abrirDocumento(envelope:string,s:EscopoDocumento,k:ChavesDocumento){
  try{
   validarChaves(k);if(typeof envelope!=='string'||envelope.length>160)throw erro();
-  const partes=envelope.split('.');if(partes.length!==4||partes[0]!==k.versao)throw erro();
-  const [,iv,tag,payload]=partes;
+  const partes=envelope.split('.');if(partes.length!==4)throw erro();
+  const [versao,iv,tag,payload]=partes;
+  const chave=versao===k.versao?k.criptografia:k.anteriores?.get(versao);
+  if(!chave)throw erro();
+  validarChaves({versao,criptografia:chave,indice:k.indice});
   const cifrado=b64(payload);if(cifrado.length!==11&&cifrado.length!==14)throw erro();
-  const d=createDecipheriv('aes-256-gcm',k.criptografia,b64(iv,12));
-  d.setAAD(Buffer.from(contexto(s)+':'+k.versao));d.setAuthTag(b64(tag,16));
+  const d=createDecipheriv('aes-256-gcm',chave,b64(iv,12));
+  d.setAAD(Buffer.from(contexto(s)+':'+versao));d.setAuthTag(b64(tag,16));
   return normalizado(Buffer.concat([d.update(cifrado),d.final()]).toString('utf8'));
  }catch{throw erro();}
 }
