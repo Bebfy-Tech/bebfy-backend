@@ -12,6 +12,10 @@ permissions:
 jobs:
   baseline:
     if: github.ref == 'refs/heads/refactor/atacado-backend'
+    strategy:
+      fail-fast: false
+      matrix:
+        profile: [baseline, extended]
     runs-on: ubuntu-24.04
     timeout-minutes: 15
     services:
@@ -33,6 +37,7 @@ jobs:
       JWT_SECRET: ci-performance-only-never-use-in-production
       NODE_ENV: test
       BEBFY_PERFORMANCE_TEST: 'true'
+      BEBFY_PERFORMANCE_PROFILE: ${{ matrix.profile }}
     steps:
       - uses: actions/checkout@v4
         with:
@@ -55,7 +60,7 @@ jobs:
       - name: Preserve successful baseline
         uses: actions/upload-artifact@v4
         with:
-          name: p07-performance-baseline
+          name: p07-performance-${{ matrix.profile }}
           path: ${{ runner.temp }}/p07-baseline.txt
           retention-days: 14
           if-no-files-found: error

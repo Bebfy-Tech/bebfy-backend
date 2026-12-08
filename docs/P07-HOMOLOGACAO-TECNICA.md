@@ -36,3 +36,11 @@ P07 só pode ser considerada tecnicamente pronta após validações automatizada
 ## Primeiro ensaio sintético de desempenho
 
 Workflow atacado-performance-baseline.yml exclusivo da branch atacado, com PostgreSQL 16 descartável. Duas empresas, 1.000 produtos por empresa, cinco rodadas de consultas concorrentes por empresa e 24 vendas no total em lotes de quatro, com verificação de estoque, segregação de empresas, unicidade dos registros e fechamento de caixa. Mede p50, p95 e máximo de cada operação de serviço. Sem metas arbitrárias de latência nesta primeira medição; os limites de execução protegem o CI. Não inclui HTTP, navegador, infraestrutura real, grandes volumes históricos ou todos os módulos. Não é certificação de capacidade de produção. Primeira execução pendente.
+
+## Resultado do primeiro ensaio — 08/12/2026
+
+Execução 48152363678 aprovada no commit 76e340e5762cfc48d4f3ecbd705f354bba91c70d. Valores p50/p95 em ms: busca 13,48/20,55 (10 amostras); catálogo de 1.000 produtos 51,94/75,46 (10); venda 39,84/166,34 (24); listagem de vendas 2,76/3,78 (2); fechamento 5,58/13,45 (2). Amostras pequenas, sem HTTP ou rede; não extrapolar para capacidade real. A integridade dos estoques e caixas foi aprovada.
+
+## Segundo ensaio — ampliação controlada
+
+Dois perfis fixos em jobs independentes, cada um com seu próprio banco descartável. O perfil baseline mantém a carga original; extended usa 5.000 produtos por empresa (10.000 totais), 40 vendas por empresa (80 totais), até oito vendas simultâneas e dez rodadas de consultas. Cadastro em lotes de até 500 registros, mesmas asserções de integridade, p50/p95/máximo e artefatos separados. Sem teste externo ou dados reais. O limite de carga foi escolhido para comparar uma escala maior sem alegar capacidade máxima, e a validação ainda está pendente.
