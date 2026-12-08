@@ -1,0 +1,84 @@
+name: Atacado - Test toolchain remediation
+
+on:
+  push:
+    branches:
+      - refactor/atacado-backend
+    paths:
+      - '.github/workflows/atacado-dependency-toolchain.yml'
+      - 'scripts/trial-toolchain-dependencies.mjs'
+      - 'scripts/review-dependency-candidate.mjs'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  toolchain:
+    if: github.ref == 'refs/heads/refactor/atacado-backend'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    services:
+      postgres:
+        image: postgres:16
+        env:
+          POSTGRES_USER: bebfy_test
+          POSTGRES_PASSWORD: test-only-password
+          POSTGRES_DB: bebfy_test
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -U bebfy_test -d bebfy_test"
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 10
+    env:
+      DATABASE_URL: postgresql://bebfy_test:test-only-password@localhost:5432/bebfy_test?schema=public
+      JWT_SECRET: test-only-dependency-patches-never-use-in-production
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 20
+      - name: Capture baseline and resolve test toolchain updates
+        run: |
+          node scripts/trial-compatible-dependencies.mjs before
+          node scripts/trial-toolchain-dependencies.mjs
+          npm install --package-lock-only --ignore-scripts --no-audit --no-fund
+          node scripts/review-dependency-candidate.mjs
+          node scripts/trial-compatible-dependencies.mjs after
+      - name: Validate candidate lockfile
+        run: |
+          npm ci
+          npx prisma validate
+          npx prisma migrate deploy
+          npm run build
+          npm run lint
+          npm test
+          npm run test:cov
+          npm run test:e2e
+          npm run test:integration
+      - name: Commercial wholesale regression tests
+        env:
+          NODE_ENV: test
+          BEBFY_COMERCIAL_ATACADO_ENABLED: 'true'
+          BEBFY_MULTI_DEPOSITOS_ENABLED: 'true'
+          BEBFY_PEDIDOS_ATACADO_ENABLED: 'true'
+          BEBFY_CREDITO_B2B_ENABLED: 'true'
+          BEBFY_COMODATO_ENABLED: 'true'
+        run: npx vitest run --config vitest.config.comercial.ts
+      - name: Verify final candidate identity
+        run: |
+          node scripts/review-dependency-candidate.mjs
+          git hash-object package.json package-lock.json
+      - name: Preserve validated manifest and lockfile for review
+        uses: actions/upload-artifact@v4
+        with:
+          name: toolchain-atacado-dependencies
+          path: |
+            package.json
+            package-lock.json
+          retention-days: 7
+          if-no-files-found: error
