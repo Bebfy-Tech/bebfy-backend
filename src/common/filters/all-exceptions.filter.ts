@@ -7,6 +7,7 @@ import {
   Logger,
 } from '@nestjs/common';
 import { Request, Response } from 'express';
+import {resumoErroHttp} from './safe-error-log';
 
 @Catch()
 export class AllExceptionsFilter implements ExceptionFilter {
@@ -36,8 +37,8 @@ export class AllExceptionsFilter implements ExceptionFilter {
     };
 
     // Log expected business conditions without stack traces or sensitive query parameters.
-    const resumo = `${request.method} ${request.path} - Status ${status}`;
-    if(status>=500)this.logger.error(resumo,exception instanceof Error?exception.stack:'');
+    const resumo = resumoErroHttp(request,status);
+    if(status>=500)this.logger.error(resumo);
     else if(status===409 && typeof message==='object' && 'codigo' in message && message.codigo==='SESSAO_ATIVA')this.logger.log(resumo+' - SESSAO_ATIVA');
     else this.logger.warn(resumo);
     

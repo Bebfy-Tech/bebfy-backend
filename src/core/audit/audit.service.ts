@@ -21,7 +21,7 @@ export class AuditService {
         },
       });
     } catch (error) {
-      console.error('Erro ao gravar log de auditoria:', error);
+      console.error('Erro ao gravar log de auditoria.');
     }
   }
 

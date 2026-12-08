@@ -17,7 +17,8 @@ export class SaasAuditInterceptor implements NestInterceptor {
     }
     const actor = req.saasUser.id;
     const metodo = req.method;
-    const rota = (req.originalUrl || '').split('?')[0].slice(0, 250);
+    // Audit only the static controller/handler names, never untrusted URL parameters.
+    const rota = (context.getClass().name+'/'+context.getHandler().name).slice(0,250);
     // Log only top-level field names. Never persist any credential or payload value.
     const campos = Object.keys(req.body || {})
       .filter(name => /^[a-zA-Z][a-zA-Z0-9_]{0,59}$/.test(name) && !/senha|password|secret|token|jwt|credential|authorization/i.test(name))
@@ -34,7 +35,7 @@ export class SaasAuditInterceptor implements NestInterceptor {
         });
       } catch (error) {
         // Do not turn a completed mutation into an error response.
-        this.logger.error('Falha ao registrar auditoria administrativa', error);
+        this.logger.error('Falha ao registrar auditoria administrativa');
       }
       return value;
     }));

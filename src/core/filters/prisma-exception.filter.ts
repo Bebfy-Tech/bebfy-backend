@@ -29,7 +29,7 @@ export class PrismaExceptionFilter implements ExceptionFilter {
         break;
 
       default:
-        this.logger.error('Falha de banco: '+exception.code,exception.stack);
+        this.logger.error('Falha de banco: '+(/^P\d{4}$/.test(exception.code)?exception.code:'DESCONHECIDA'));
         message = 'Erro interno no banco de dados.';
         break;
     }
