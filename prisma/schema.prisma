@@ -1871,6 +1871,7 @@ model PedidoAtacado {
  @@index([empresaId,faseOperacional,status])
  paradasCarga ParadaCargaAtacado[]
  devolucoes DevolucaoAtacado[]
+ solicitacaoPortal SolicitacaoPedidoPortal?
 }
 model ItemPedidoAtacado {
  id String @id @default(uuid())
@@ -2289,6 +2290,7 @@ model CompradorPortalB2B {
  atualizadoEm DateTime @updatedAt
  sessoes SessaoCompradorPortal[]
  carrinho CarrinhoCompradorPortal?
+ solicitacoesPedido SolicitacaoPedidoPortal[]
  @@unique([empresaId,email])
  @@unique([empresaId,id])
  @@index([empresaId,situacao,criadoEm])
@@ -2338,4 +2340,18 @@ model CarrinhoCompradorPortal {
  itens Json
  atualizadoEm DateTime @updatedAt
  @@id([empresaId,compradorId])
+}
+
+model SolicitacaoPedidoPortal {
+ empresaId Int
+ compradorId String
+ comprador CompradorPortalB2B @relation(fields:[empresaId,compradorId],references:[empresaId,id],onDelete:Restrict)
+ chave String @db.VarChar(36)
+ hashRequisicao String @db.Char(64)
+ pedidoId String
+ pedido PedidoAtacado @relation(fields:[empresaId,pedidoId],references:[empresaId,id],onDelete:Restrict)
+ criadoEm DateTime @default(now())
+ @@id([empresaId,compradorId,chave])
+ @@unique([empresaId,pedidoId])
+ @@index([empresaId,compradorId,criadoEm])
 }

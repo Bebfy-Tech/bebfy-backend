@@ -3,7 +3,9 @@ import {Prisma} from '@prisma/client';
 import {z} from 'zod';
 import {PrismaService} from '../core/prisma/prisma.service';
 import {ComercialService} from './comercial.service';
-import {exigirVigencia} from './precos-regras';
+import {diaComercial,exigirVigencia} from './precos-regras';
+import {createHash} from 'node:crypto';
+import {PedidosService} from './pedidos.service';
 import {testeExpirado} from '../core/auth/teste-acesso';
 
 type Tx=Prisma.TransactionClient;
@@ -12,6 +14,11 @@ type Contexto=Readonly<{empresaId:number;compradorId:string;perfilId:string}>;
 const item=z.object({produtoId:z.number().int().min(1).max(2147483647),embalagemId:z.string().trim().min(1).max(80).nullable(),quantidade:z.number().int().min(1).max(1000000)}).strict();
 const itens=z.array(item).max(100).refine(v=>new Set(v.map(i=>i.produtoId)).size===v.length);
 const salvarDto=z.object({revisao:z.number().int().min(0).max(2147483646),itens}).strict();
+const finalizarDto=z.object({revisao:z.number().int().min(1).max(2147483646),enderecoId:z.string().trim().min(1).max(80),pagamento:z.enum(['AVISTA','PRAZO']),observacao:z.string().trim().max(1000).nullable()}).strict();
+const enviarDto=finalizarDto.extend({chave:z.string().uuid(),confirmacao:z.string().regex(/^[a-f0-9]{64}$/)}).strict();
+type Finalizar={revisao:number;enderecoId:string;pagamento:'AVISTA'|'PRAZO';observacao:string|null};
+const hash=(dados:unknown)=>createHash('sha256').update(JSON.stringify(dados)).digest('hex');
+function normalizarFinalizacao(d: z.output<typeof finalizarDto>):Finalizar{return {revisao:d.revisao,enderecoId:d.enderecoId!,pagamento:d.pagamento!,observacao:d.observacao??null}}
 type Linha={produtoId:number;embalagemId:string|null;quantidade:number};
 function validarItens(dados:unknown):Linha[]{
  const v=itens.safeParse(dados);
@@ -20,7 +27,7 @@ function validarItens(dados:unknown):Linha[]{
 }
 @Injectable()
 export class PortalB2BCarrinhoService{
- constructor(private readonly db:PrismaService,private readonly comercial:ComercialService){}
+ constructor(private readonly db:PrismaService,private readonly comercial:ComercialService,private readonly pedidos:PedidosService){}
  private async perfil(tx:Tx,c:Contexto){
   const conta=await tx.compradorPortalB2B.findFirst({where:{empresaId:c.empresaId,id:c.compradorId,perfilId:c.perfilId,situacao:'ATIVO',emailConfirmadoEm:{not:null},senhaHash:{not:null},perfil:{empresaId:c.empresaId,ativo:true,cliente:{empresaId:c.empresaId,ativo:true}}},select:{empresa:{select:{status:true,testeAte:true,inadimplente:true,liberacaoFinanceiraAte:true}},perfil:{select:{id:true,tabelaId:true,pedidoMinimo:true,revisao:true}}}});
   if(!conta?.perfil||!['ATIVA','EM_TESTE'].includes(conta.empresa.status)||testeExpirado(conta.empresa)||conta.empresa.inadimplente&&(!conta.empresa.liberacaoFinanceiraAte||conta.empresa.liberacaoFinanceiraAte.getTime()<=Date.now()))throw new UnauthorizedException('Acesso indisponível.');
@@ -49,6 +56,54 @@ export class PortalB2BCarrinhoService{
   }
   const todosCotados=resultado.every(i=>i.situacao==='COTADO'),dentroLimites=total.lte('9999999999999999.99');
   return {itens:resultado,subtotalCotado:total.toString(),total:todosCotados&&dentroLimites?total.toString():null,pedidoMinimo:perfil.pedidoMinimo.toString(),minimoAtingido:todosCotados&&dentroLimites&&linhas.length>0&&total.gte(perfil.pedidoMinimo),revisaoPerfil:perfil.revisao,revisaoTabela:tabela.revisao,aviso:'Cotação indicativa. Estoque, atendimento e condições serão revalidados antes do pedido.'};
+ }
+ private async prepararFinalizacao(tx:Tx,c:Contexto,d:Finalizar){
+  const perfil=await this.perfil(tx,c);
+  const row=await tx.carrinhoCompradorPortal.findUnique({where:{empresaId_compradorId:{empresaId:c.empresaId,compradorId:c.compradorId}}});
+  if(!row||row.revisao!==d.revisao)throw new ConflictException('Carrinho alterado. Atualize a consulta.');
+  const linhas=validarItens(row.itens);
+  const cotacao=await this.cotar(tx,c,perfil,linhas);
+  if(!cotacao.minimoAtingido||cotacao.total===null)throw new BadRequestException('Revise os itens e o pedido mínimo.');
+  const endereco=await tx.enderecoClienteB2B.findFirst({where:{empresaId:c.empresaId,perfilId:c.perfilId,id:d.enderecoId,ativo:true},select:{id:true,nome:true,endereco:true}});
+  if(!endereco)throw new BadRequestException('Endereço indisponível.');
+  // Internal order validity for review; not a promised delivery date.
+  const validadeAte=new Date(diaComercial().getTime()+86400000).toISOString().slice(0,10);
+  let dados:Awaited<ReturnType<PedidosService['calcularSolicitacaoPortalTx']>>;
+  try{
+   dados=await this.pedidos.calcularSolicitacaoPortalTx(tx,c.empresaId,{perfilId:c.perfilId,enderecoId:d.enderecoId,validadeAte,pagamento:d.pagamento,observacao:d.observacao,itens:linhas.map(i=>({...i,descontoPercentual:0}))});
+  }catch(err){
+   if(err instanceof BadRequestException||err instanceof NotFoundException)throw new BadRequestException('Condições comerciais indisponíveis. Revise o pedido.');
+   throw err;
+  }
+  // Digest binds the reviewed snapshot, not a credential or proof of authorization.
+  const confirmacao=hash({c,d,validadeAte,dados:{...dados,total:dados.total.toString()}});
+  return {dados,resposta:{revisao:d.revisao,confirmacao,itens:cotacao.itens,total:dados.total.toString(),endereco,pagamento:d.pagamento,observacao:d.observacao,validadeAte,aviso:'Solicitação sujeita à aprovação, estoque, entrega e condições comerciais. Nenhuma cobrança ou reserva automática.'}};
+ }
+ async revisarPedido(c:Contexto,body:unknown){
+  const v=finalizarDto.safeParse(body);if(!v.success)throw new BadRequestException('Dados da finalização inválidos.');
+  return this.db.$transaction(async tx=>(await this.prepararFinalizacao(tx,c,normalizarFinalizacao(v.data))).resposta,{isolationLevel:Prisma.TransactionIsolationLevel.RepeatableRead,timeout:20000});
+ }
+ async enviarPedido(c:Contexto,body:unknown){
+  const v=enviarDto.safeParse(body);if(!v.success)throw new BadRequestException('Confirmação inválida.');
+  const d=normalizarFinalizacao(v.data),chave=v.data.chave!,confirmacao=v.data.confirmacao!;
+  const hashRequisicao=hash({d,confirmacao});
+  return this.comercial.serial(async tx=>{
+   await this.perfil(tx,c);
+   const where={empresaId_compradorId_chave:{empresaId:c.empresaId,compradorId:c.compradorId,chave}};
+   const existente=await tx.solicitacaoPedidoPortal.findUnique({where,include:{pedido:{select:{id:true,perfilId:true,status:true,total:true,criadoEm:true}}}});
+   if(existente){
+    if(existente.hashRequisicao!==hashRequisicao||existente.pedido.perfilId!==c.perfilId)throw new ConflictException('Chave já utilizada em outra solicitação.');
+    const {perfilId:_,...pedido}=existente.pedido;
+    return {...pedido,total:pedido.total.toString(),repetido:true};
+   }
+   const revisado=await this.prepararFinalizacao(tx,c,d);
+   if(revisado.resposta.confirmacao!==confirmacao)throw new ConflictException('Preços ou condições alterados. Revise a solicitação.');
+   const pedido=await this.pedidos.registrarSolicitacaoPortalTx(tx,c.empresaId,c.compradorId,revisado.dados);
+   await tx.solicitacaoPedidoPortal.create({data:{empresaId:c.empresaId,compradorId:c.compradorId,chave,hashRequisicao,pedidoId:pedido.id}});
+   const r=await tx.carrinhoCompradorPortal.updateMany({where:{empresaId:c.empresaId,compradorId:c.compradorId,revisao:d.revisao},data:{itens:[],revisao:{increment:1}}});
+   if(r.count!==1)throw new ConflictException('Carrinho alterado. Atualize a consulta.');
+   return {id:pedido.id,status:pedido.status,total:pedido.total.toString(),criadoEm:pedido.criadoEm,repetido:false};
+  });
  }
  async consultar(c:Contexto){
   return this.db.$transaction(async tx=>{

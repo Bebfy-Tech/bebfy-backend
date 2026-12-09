@@ -33,6 +33,22 @@ export class PedidosService{
   const linhas=itens.map(({custoTotal,margemPercentual,...i})=>i);
   return {perfilId:p.id,validadeAte,itens:json(linhas),condicoes:json(condicoes),total,observacao:d.observacao};
  }
+ // Internal transaction helpers for the portal. Never accept precomputed values from HTTP.
+ async calcularSolicitacaoPortalTx(tx:Tx,e:number,d:OrcamentoDto){
+  const dados=await this.calcular(tx,e,d);
+  if(d.pagamento==='PRAZO'&&!(await this.comercial.creditoTx(tx,e,d.perfilId,dados.total)).aprovavel)throw new BadRequestException('Pagamento a prazo indisponível para este pedido.');
+  return dados;
+ }
+ async registrarSolicitacaoPortalTx(tx:Tx,e:number,compradorId:string,dados:Awaited<ReturnType<PedidosService['calcularSolicitacaoPortalTx']>>){
+  const ator='portal:'+compradorId;
+  const o=await tx.orcamentoAtacado.create({data:{empresaId:e,criadoPor:ator,...dados,status:'CONVERTIDO',revisao:1}});
+  const c=dados.condicoes as {pagamento:string};
+  const pedido=await tx.pedidoAtacado.create({data:{empresaId:e,perfilId:dados.perfilId,orcamentoId:o.id,criadoPor:ator,condicoes:dados.condicoes,total:dados.total,valorPrazo:c.pagamento==='PRAZO'?dados.total:0}});
+  const linhas=dados.itens as unknown as ItemSnapshot[];
+  await tx.itemPedidoAtacado.createMany({data:linhas.map(i=>({empresaId:e,pedidoId:pedido.id,produtoId:i.produtoId,unidades:i.unidades,snapshot:json(i),total:new Prisma.Decimal(i.total)}))});
+  await tx.logAuditoria.create({data:{empresaId:e,entidade:'PedidoAtacado',entidadeId:pedido.id,acao:'SOLICITAR_PEDIDO_PORTAL',detalhes:JSON.stringify({compradorId,orcamentoId:o.id,total:pedido.total.toString()})}});
+  return pedido;
+ }
  async listarOrcamentos(e:number,pagina:number){const where={empresaId:e};const [total,itens]=await this.db.$transaction([this.db.orcamentoAtacado.count({where}),this.db.orcamentoAtacado.findMany({where,orderBy:[{criadoEm:'desc'},{id:'desc'}],skip:(pagina-1)*20,take:20,include:{pedido:{select:{id:true,status:true}}}})]);return {total,pagina,limite:20,itens}}
  async fichaOrcamento(tx:Tx,e:number,id:string){const o=await tx.orcamentoAtacado.findFirst({where:{empresaId:e,id},include:{pedido:{select:{id:true,status:true}}}});if(!o)throw new NotFoundException('Orçamento não encontrado.');return o}
  async salvar(e:number,a:string,d:OrcamentoDto,id?:string,rev?:number){return this.comercial.serial(async tx=>{
@@ -86,8 +102,11 @@ export class PedidosService{
    }
    const dep=await escolherDeposito(tx,e,a,'VENDER',d.depositoId);
    await tx.$queryRaw`SELECT "id" FROM "Deposito" WHERE "empresaId"=${e} AND "id"=${dep.id} FOR UPDATE`;
+   const origemPortal=await tx.solicitacaoPedidoPortal.findUnique({where:{empresaId_pedidoId:{empresaId:e,pedidoId:p.id}},select:{comprador:{select:{situacao:true,perfilId:true}}}});
+   if(origemPortal&&(origemPortal.comprador.situacao!=='ATIVO'||origemPortal.comprador.perfilId!==p.perfilId))throw new ConflictException('Comprador do portal indisponível.');
    for(const i of p.itens){
     await travarProduto(tx,e,i.produtoId);
+    if(origemPortal&&!await tx.produto.findFirst({where:{empresaId:e,id:i.produtoId,ativo:true,portalPublicado:true,ncm:{equals:this.db.produto.fields.portalNcmRevisado}},select:{id:true}}))throw new ConflictException('Produto não disponível no portal. Revise o pedido.');
     const snap=i.snapshot as unknown as ItemSnapshot;
     const atual=await this.comercial.calcular(tx,e,{tabelaId:tabela.id,produtoId:i.produtoId,embalagemId:snap.embalagemId,quantidade:snap.quantidade,descontoPercentual:Number(snap.descontoPercentual)});
     if(atual.unidades!==i.unidades||!atual.total.eq(i.total))throw new ConflictException('Preço ou embalagem alterados.');
