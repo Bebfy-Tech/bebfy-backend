@@ -74,6 +74,34 @@ export class PortalB2BLojaController{
  @UseGuards(PortalB2BCompradorGuard)
  @Header('Cache-Control','private, no-store')
  resumo(@Req() req:ReqPortal){return this.financeiro.resumo(req.compradorPortal);}
+ @Get('financeiro/titulos')
+ @UseGuards(PortalB2BCompradorGuard)
+ @Header('Cache-Control','private, no-store')
+ titulos(@Req() req:ReqPortal,@Query('pagina') pagina?:string,@Query('limite') limite?:string){return this.financeiro.titulos(req.compradorPortal,validar(pag,pagina??1),validar(lim,limite??20));}
+ @Get('financeiro/pagamentos')
+ @UseGuards(PortalB2BCompradorGuard)
+ @Header('Cache-Control','private, no-store')
+ pagamentos(@Req() req:ReqPortal,@Query('pagina') pagina?:string,@Query('limite') limite?:string){return this.financeiro.pagamentos(req.compradorPortal,validar(pag,pagina??1),validar(lim,limite??20));}
+ @Get('financeiro/comprovantes/:id')
+ @UseGuards(PortalB2BCompradorGuard)
+ @Header('Cache-Control','private, no-store')
+ comprovante(@Req() req:ReqPortal,@Param('id') baixaId:string){return this.financeiro.comprovante(req.compradorPortal,validar(id,baixaId));}
+ @Get('financeiro/retornaveis')
+ @UseGuards(PortalB2BCompradorGuard)
+ @Header('Cache-Control','private, no-store')
+ retornaveis(@Req() req:ReqPortal){return this.financeiro.retornaveis(req.compradorPortal);}
+ @Get('pedidos/:id/financeiro')
+ @UseGuards(PortalB2BCompradorGuard)
+ @Header('Cache-Control','private, no-store')
+ financeiroPedido(@Req() req:ReqPortal,@Param('id') pedidoId:string){return this.financeiro.financeiroPedido(req.compradorPortal,validar(id,pedidoId));}
+ @Get('pedidos/:id/pagamentos')
+ @UseGuards(PortalB2BCompradorGuard)
+ @Header('Cache-Control','private, no-store')
+ pagamentosPedido(@Req() req:ReqPortal,@Param('id') pedidoId:string,@Query('pagina') pagina?:string,@Query('limite') limite?:string){return this.financeiro.pagamentos(req.compradorPortal,validar(pag,pagina??1),validar(lim,limite??20),validar(id,pedidoId));}
+ @Get('pedidos/:id/comprovantes/:baixaId')
+ @UseGuards(PortalB2BCompradorGuard)
+ @Header('Cache-Control','private, no-store')
+ comprovantePedido(@Req() req:ReqPortal,@Param('id') pedidoId:string,@Param('baixaId') baixaId:string){return this.financeiro.comprovante(req.compradorPortal,validar(id,baixaId),validar(id,pedidoId));}
  // HTTP writes explicitly carry the guard-validated token into the business transaction.
  private token(req:ReqPortal){return req.headers.authorization?.slice(7)??'';}
  @Patch('carrinho')

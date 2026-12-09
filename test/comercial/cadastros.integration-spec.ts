@@ -169,6 +169,11 @@ describe('Comercial atacado: API real e isolamento',()=>{
   expect((await request(app.getHttpServer()).post(loja+'/login').set('x-tenant',a.e.slug).send({email:'indisponivel@example.invalid',senha:'senha-invalida-qa'})).status).toBe(403);
   expect((await request(app.getHttpServer()).get(loja+'/catalogo').set(a.h)).status).toBe(401);
   const portalHeaders={'x-tenant':a.e.slug,Authorization:'Bearer '+'A'.repeat(43)};
+  const pedidoIdTeste=randomUUID(),baixaIdTeste=randomUUID();
+  for(const rota of ['financeiro/titulos','financeiro/pagamentos','financeiro/comprovantes/'+baixaIdTeste,'financeiro/retornaveis','pedidos/'+pedidoIdTeste+'/financeiro','pedidos/'+pedidoIdTeste+'/pagamentos','pedidos/'+pedidoIdTeste+'/comprovantes/'+baixaIdTeste]){
+   expect((await request(app.getHttpServer()).get(loja+'/'+rota).set(a.h)).status).toBe(401);
+   expect((await request(app.getHttpServer()).get(loja+'/'+rota).set(portalHeaders)).status).toBe(403);
+  }
   expect((await request(app.getHttpServer()).patch(loja+'/carrinho').set(a.h).send({revisao:0,itens:[]})).status).toBe(401);
   expect((await request(app.getHttpServer()).patch(loja+'/carrinho').set(portalHeaders).send({revisao:0,itens:[]})).status).toBe(403);
   for(const rota of ['revisar','enviar'])expect((await request(app.getHttpServer()).post(loja+'/carrinho/'+rota).set(portalHeaders).send({})).status).toBe(403);
