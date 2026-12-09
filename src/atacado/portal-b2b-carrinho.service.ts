@@ -10,6 +10,7 @@ import {testeExpirado} from '../core/auth/teste-acesso';
 import {exigirSessaoPortalTx} from './portal-b2b-sessao-tx';
 import {modalidadePortal,snapshotEntregaPortal} from './portal-b2b-entrega.service';
 
+import {horarioSolicitadoDto} from './agenda-retirada-regras';
 type Tx=Prisma.TransactionClient;
 // Server-owned context only. No controller or module release in this change.
 type Contexto=Readonly<{empresaId:number;compradorId:string;perfilId:string}>;
@@ -35,11 +36,11 @@ function acompanhamentoRetirada(p:DadosAcompanhamento,agora:Date){
  return {situacao,local:entrega.data.endereco,prontoEm:situacao==='PRONTO_RETIRADA'?p.carregamentoEm:null,retirarAte:situacao==='PRONTO_RETIRADA'?p.reservaAte:null};
 }
 const detalhePedido={...acompanhamentoPedido,orcamento:{select:{observacao:true,validadeAte:true}},itens:{select:{produtoId:true,unidades:true,total:true,snapshot:true},orderBy:{produtoId:'asc' as const}}} as const;
-const finalizarDto=z.object({revisao:z.number().int().min(1).max(2147483646),enderecoId:z.string().trim().min(1).max(80).nullable(),modalidade:modalidadePortal.optional(),pagamento:z.enum(['AVISTA','PRAZO']),observacao:z.string().trim().max(1000).nullable()}).strict();
+const finalizarDto=z.object({revisao:z.number().int().min(1).max(2147483646),enderecoId:z.string().trim().min(1).max(80).nullable(),modalidade:modalidadePortal.optional(),horarioRetiradaSolicitado:horarioSolicitadoDto.optional(),pagamento:z.enum(['AVISTA','PRAZO']),observacao:z.string().trim().max(1000).nullable()}).strict();
 const enviarDto=finalizarDto.extend({chave:z.string().uuid(),confirmacao:z.string().regex(/^[a-f0-9]{64}$/)}).strict();
-type Finalizar={revisao:number;enderecoId:string|null;modalidade?:'ENTREGA'|'RETIRADA';pagamento:'AVISTA'|'PRAZO';observacao:string|null};
+type Finalizar={revisao:number;enderecoId:string|null;modalidade?:'ENTREGA'|'RETIRADA';horarioRetiradaSolicitado?:string;pagamento:'AVISTA'|'PRAZO';observacao:string|null};
 const hash=(dados:unknown)=>createHash('sha256').update(JSON.stringify(dados)).digest('hex');
-function normalizarFinalizacao(d: z.output<typeof finalizarDto>):Finalizar{return {revisao:d.revisao,enderecoId:d.enderecoId??null,...(d.modalidade?{modalidade:d.modalidade}:{}),pagamento:d.pagamento!,observacao:d.observacao??null}}
+function normalizarFinalizacao(d: z.output<typeof finalizarDto>):Finalizar{return {revisao:d.revisao,enderecoId:d.enderecoId??null,...(d.modalidade?{modalidade:d.modalidade}:{}),...(d.horarioRetiradaSolicitado?{horarioRetiradaSolicitado:d.horarioRetiradaSolicitado}:{}),pagamento:d.pagamento!,observacao:d.observacao??null}}
 type Linha={produtoId:number;embalagemId:string|null;quantidade:number};
 function validarItens(dados:unknown):Linha[]{
  const v=itens.safeParse(dados);
@@ -89,6 +90,7 @@ export class PortalB2BCarrinhoService{
   const linhas=validarItens(row.itens);
   const cotacao=await this.cotar(tx,c,perfil,linhas);
   if(!cotacao.minimoAtingido||cotacao.total===null)throw new BadRequestException('Revise os itens e o pedido mínimo.');
+  if(d.horarioRetiradaSolicitado&&d.modalidade!=='RETIRADA')throw new BadRequestException('Agendamento exclusivo para retirada.');
   if(d.modalidade==='RETIRADA'&&d.enderecoId!==null)throw new BadRequestException('Retirada não aceita endereço de entrega.');
   if(d.modalidade!=='RETIRADA'&&!d.enderecoId)throw new BadRequestException('Informe o endereço de entrega.');
   const endereco=d.enderecoId?await tx.enderecoClienteB2B.findFirst({where:{empresaId:c.empresaId,perfilId:c.perfilId,id:d.enderecoId,ativo:true},select:{id:true,nome:true,endereco:true,cep:true}}):null;
@@ -97,7 +99,7 @@ export class PortalB2BCarrinhoService{
   const validadeAte=new Date(diaComercial().getTime()+86400000).toISOString().slice(0,10);
   let dados:Awaited<ReturnType<PedidosService['calcularSolicitacaoPortalTx']>>;
   try{
-   dados=await this.pedidos.calcularSolicitacaoPortalTx(tx,c.empresaId,{perfilId:c.perfilId,enderecoId:d.enderecoId,validadeAte,pagamento:d.pagamento,observacao:d.observacao,itens:linhas.map(i=>({...i,descontoPercentual:0}))},d.modalidade);
+   dados=await this.pedidos.calcularSolicitacaoPortalTx(tx,c.empresaId,{perfilId:c.perfilId,enderecoId:d.enderecoId,validadeAte,pagamento:d.pagamento,observacao:d.observacao,itens:linhas.map(i=>({...i,descontoPercentual:0}))},d.modalidade,d.horarioRetiradaSolicitado);
   }catch(err){
    if(err instanceof BadRequestException||err instanceof NotFoundException)throw new BadRequestException('Condições comerciais indisponíveis. Revise o pedido.');
    throw err;

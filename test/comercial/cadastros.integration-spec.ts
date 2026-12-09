@@ -1,3 +1,4 @@
+import {horariosSolicitaveis} from '../../src/atacado/agenda-retirada-regras';
 import 'reflect-metadata';
 import {afterAll,afterEach,beforeAll,beforeEach,describe,expect,it,vi} from 'vitest';
 import {randomUUID} from 'node:crypto';
@@ -654,14 +655,19 @@ describe('Comercial atacado: API real e isolamento',()=>{
   const comprador=await contas.aprovar(a.e.id,gestor.id,solicitacao.conta.id,perfil.id,1);
   const ctx={empresaId:a.e.id,compradorId:comprador.id,perfilId:perfil.id};
   const padrao=(await entrega.consultar(a.e.id,gestor.id)).configuracao;
-  await entrega.salvar(a.e.id,gestor.id,{revisao:0,configuracao:{...padrao,retiradaAtiva:true,preparacaoRetiradaMinutos:45,enderecoRetirada:'Rua QA, 1',horariosRetirada:[{dia:1,inicio:'08:00',fim:'18:00'}]}});
+  await entrega.salvar(a.e.id,gestor.id,{revisao:0,configuracao:{...padrao,retiradaAtiva:true,agendamentoRetiradaAtivo:true,preparacaoRetiradaMinutos:45,enderecoRetirada:'Rua QA, 1',horariosRetirada:[{dia:1,inicio:'08:00',fim:'18:00'}]}});
   await carrinho.salvar(ctx,{revisao:0,itens:[{produtoId:produto.id,embalagemId:null,quantidade:2}]});
   const dadosPedido={revisao:1,enderecoId:null,pagamento:'PRAZO',observacao:null,modalidade:'RETIRADA'};
-  const cotacao=await carrinho.revisarPedido(ctx,dadosPedido);
-  expect(cotacao.entregaPortal).toMatchObject({modalidade:'RETIRADA',frete:'0',total:'10',preparacaoRetiradaMinutos:45});
-  const criado=await carrinho.enviarPedido(ctx,{...dadosPedido,chave:randomUUID(),confirmacao:cotacao.confirmacao});
+  await expect(carrinho.revisarPedido(ctx,{...dadosPedido,horarioRetiradaSolicitado:'2020-01-01T08:00'})).rejects.toMatchObject({status:400});
+  const horarioRetiradaSolicitado=horariosSolicitaveis({retiradaAtiva:true,agendamentoRetiradaAtivo:true,preparacaoRetiradaMinutos:45,horariosRetirada:[{dia:1,inicio:'08:00',fim:'18:00'}]})[0];
+  expect(horarioRetiradaSolicitado).toBeTruthy();
+  const pedidoAgendado={...dadosPedido,horarioRetiradaSolicitado};
+  const cotacao=await carrinho.revisarPedido(ctx,pedidoAgendado);
+  expect(cotacao.entregaPortal).toMatchObject({modalidade:'RETIRADA',frete:'0',total:'10',preparacaoRetiradaMinutos:45,horarioRetiradaSolicitado});
+  const criado=await carrinho.enviarPedido(ctx,{...pedidoAgendado,chave:randomUUID(),confirmacao:cotacao.confirmacao});
   expect((await carrinho.detalhe(ctx,criado.id)).acompanhamentoRetirada?.situacao).toBe('AGUARDANDO_CONFIRMACAO');
   expect((await carrinho.detalhe(ctx,criado.id)).entregaPortal?.preparacaoRetiradaMinutos).toBe(45);
+  expect((await carrinho.detalhe(ctx,criado.id)).entregaPortal?.horarioRetiradaSolicitado).toBe(horarioRetiradaSolicitado);
   const id=criado.id,where={empresaId:a.e.id,depositoId,produtoId:produto.id};
   const saldo=()=>db.saldoDeposito.findUniqueOrThrow({where:{empresaId_depositoId_produtoId:where}});
   const titulo=()=>db.contaReceber.findUnique({where:{chaveLancamento:'ATACADO:'+id}});

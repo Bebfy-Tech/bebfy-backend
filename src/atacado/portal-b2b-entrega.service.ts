@@ -14,9 +14,10 @@ const hora=z.string().regex(/^(?:[01]\d|2[0-3]):[0-5]\d$/);
 const periodo=z.object({dia:z.number().int().min(0).max(6),inicio:hora,fim:hora}).strict().refine(v=>v.inicio<v.fim);
 const horarios=z.array(periodo).max(21).refine(v=>!v.some((a,i)=>v.some((b,j)=>j>i&&a.dia===b.dia&&a.inicio<b.fim&&b.inicio<a.fim)));
 const regiao=z.object({id:z.string().uuid(),nome:z.string().trim().min(2).max(100),cepInicio:cep,cepFim:cep,freteCentavos:centavos,gratisAPartirCentavos:centavos.nullable(),pedidoMinimoCentavos:centavos}).strict().refine(r=>r.cepInicio<=r.cepFim);
+import {horariosSolicitaveis,horarioSolicitadoDto,validarHorarioSolicitado} from './agenda-retirada-regras';
 const preparacaoMinutos=z.number().int().min(5).max(1440);
 const config=z.object({
- preparacaoRetiradaMinutos:preparacaoMinutos.nullable().optional(),
+ preparacaoRetiradaMinutos:preparacaoMinutos.nullable().optional(),agendamentoRetiradaAtivo:z.boolean().optional(),
  entregaAtiva:z.boolean(),retiradaAtiva:z.boolean(),
  enderecoRetirada:z.string().trim().max(500),instrucoes:z.string().trim().max(500),
  horariosEntrega:horarios,horariosRetirada:horarios,
@@ -28,17 +29,18 @@ const config=z.object({
 });
 const editar=z.object({revisao,configuracao:config}).strict();
 type Config=z.output<typeof config>;
-const padrao=():Config=>({preparacaoRetiradaMinutos:null,entregaAtiva:false,retiradaAtiva:false,enderecoRetirada:'',instrucoes:'',horariosEntrega:[],horariosRetirada:[],regioes:[]});
+const padrao=():Config=>({agendamentoRetiradaAtivo:false,preparacaoRetiradaMinutos:null,entregaAtiva:false,retiradaAtiva:false,enderecoRetirada:'',instrucoes:'',horariosEntrega:[],horariosRetirada:[],regioes:[]});
 function validar<T>(s:z.ZodType<T>,v:unknown):T{const r=s.safeParse(v);if(!r.success)throw new BadRequestException('Confira as regiões, faixas de CEP, valores e horários.');return r.data;}
 function ler(v:unknown):Config{return v==null?padrao():{...padrao(),...validar(config,v)};}
 export const modalidadePortal=z.enum(['ENTREGA','RETIRADA']);
-export const snapshotEntregaPortal=z.object({modalidade:modalidadePortal,revisao:z.number().int().positive(),regiaoId:z.string().uuid().nullable(),regiaoNome:z.string().nullable(),cep:cep.nullable(),endereco:z.string().max(500),subtotalProdutos:z.string(),frete:z.string(),total:z.string(),preparacaoRetiradaMinutos:preparacaoMinutos.optional()}).strict();
+export const snapshotEntregaPortal=z.object({modalidade:modalidadePortal,revisao:z.number().int().positive(),regiaoId:z.string().uuid().nullable(),regiaoNome:z.string().nullable(),cep:cep.nullable(),endereco:z.string().max(500),subtotalProdutos:z.string(),frete:z.string(),total:z.string(),preparacaoRetiradaMinutos:preparacaoMinutos.optional(),horarioRetiradaSolicitado:horarioSolicitadoDto.optional()}).strict();
 export type SnapshotEntregaPortal=z.output<typeof snapshotEntregaPortal>;
-export async function calcularEntregaPortalTx(tx:Tx,e:number,modalidade:'ENTREGA'|'RETIRADA',endereco:{endereco:string;cep:string|null}|null,subtotal:Prisma.Decimal):Promise<SnapshotEntregaPortal>{
+export async function calcularEntregaPortalTx(tx:Tx,e:number,modalidade:'ENTREGA'|'RETIRADA',endereco:{endereco:string;cep:string|null}|null,subtotal:Prisma.Decimal,horarioRetiradaSolicitado?:string):Promise<SnapshotEntregaPortal>{
  const row=await tx.configEntregaPortalB2B.findUnique({where:{empresaId:e}});
  if(!row)throw new BadRequestException('Entrega e retirada ainda não configuradas.');
  const c=ler(row.configuracao);
  let frete=new Prisma.Decimal(0),regiaoId:string|null=null,regiaoNome:string|null=null,cepEntrega:string|null=null,local='';
+ if(horarioRetiradaSolicitado!==undefined&&modalidade!=='RETIRADA')throw new BadRequestException('Horário de retirada não se aplica à entrega.');
  if(modalidade==='ENTREGA'){
   if(!c.entregaAtiva||!endereco?.cep)throw new BadRequestException('Entrega indisponível. Cadastre ou atualize o endereço com CEP.');
   const r=c.regioes.find(r=>r.cepInicio<=endereco.cep!&&endereco.cep!<=r.cepFim);
@@ -49,10 +51,11 @@ export async function calcularEntregaPortalTx(tx:Tx,e:number,modalidade:'ENTREGA
  }else{
   if(!c.retiradaAtiva)throw new BadRequestException('Retirada indisponível.');
   local=c.enderecoRetirada;
+  if(horarioRetiradaSolicitado!==undefined)validarHorarioSolicitado(c,horarioRetiradaSolicitado);
  }
  const total=subtotal.plus(frete);
  if(total.gt('9999999999999999.99'))throw new BadRequestException('Total fora dos limites comerciais.');
- return {modalidade,revisao:row.revisao,regiaoId,regiaoNome,cep:cepEntrega,endereco:local,subtotalProdutos:subtotal.toString(),frete:frete.toString(),total:total.toString(),...(modalidade==='RETIRADA'&&c.preparacaoRetiradaMinutos!=null?{preparacaoRetiradaMinutos:c.preparacaoRetiradaMinutos}:{})};
+ return {modalidade,revisao:row.revisao,regiaoId,regiaoNome,cep:cepEntrega,endereco:local,subtotalProdutos:subtotal.toString(),frete:frete.toString(),total:total.toString(),...(modalidade==='RETIRADA'&&c.preparacaoRetiradaMinutos!=null?{preparacaoRetiradaMinutos:c.preparacaoRetiradaMinutos}:{}),...(horarioRetiradaSolicitado!==undefined?{horarioRetiradaSolicitado}:{})};
 }
 @Injectable()
 export class PortalB2BEntregaService{
@@ -76,7 +79,7 @@ export class PortalB2BEntregaService{
    if(atual.revisao!==d.revisao)throw new ConflictException('Configuração alterada. Atualize a consulta.');
    const dados={configuracao:JSON.parse(JSON.stringify(d.configuracao)) as Prisma.InputJsonValue,atualizadoPor:ator};
    const r=atual.revisao?await tx.configEntregaPortalB2B.update({where:{empresaId:e},data:{...dados,revisao:{increment:1}}}):await tx.configEntregaPortalB2B.create({data:{empresaId:e,...dados}});
-   await this.comercial.audit(tx,e,ator,'ConfigEntregaPortalB2B',String(e),'CONFIGURAR_ENTREGA_PORTAL',{revisao:r.revisao,entregaAtiva:d.configuracao.entregaAtiva,retiradaAtiva:d.configuracao.retiradaAtiva,preparacaoRetiradaMinutos:d.configuracao.preparacaoRetiradaMinutos??null});
+   await this.comercial.audit(tx,e,ator,'ConfigEntregaPortalB2B',String(e),'CONFIGURAR_ENTREGA_PORTAL',{revisao:r.revisao,entregaAtiva:d.configuracao.entregaAtiva,retiradaAtiva:d.configuracao.retiradaAtiva,preparacaoRetiradaMinutos:d.configuracao.preparacaoRetiradaMinutos??null,agendamentoRetiradaAtivo:d.configuracao.agendamentoRetiradaAtivo===true});
    return {revisao:r.revisao,configuracao:ler(r.configuracao),atualizadoEm:r.atualizadoEm};
   });
  }
@@ -89,7 +92,7 @@ export class PortalB2BEntregaService{
    if(!conta||!['ATIVA','EM_TESTE'].includes(conta.empresa.status)||testeExpirado(conta.empresa)||conta.empresa.inadimplente&&(!conta.empresa.liberacaoFinanceiraAte||conta.empresa.liberacaoFinanceiraAte.getTime()<=Date.now()))throw new UnauthorizedException('Acesso indisponível.');
    const {configuracao:d,revisao}=await this.consultarTx(tx,c.empresaId);
    const r=d.entregaAtiva&&busca?d.regioes.find(x=>x.cepInicio<=busca&&busca<=x.cepFim):undefined;
-   return {revisao,entregaAtiva:d.entregaAtiva,retiradaAtiva:d.retiradaAtiva,enderecoRetirada:d.retiradaAtiva?d.enderecoRetirada:null,preparacaoRetiradaMinutos:d.retiradaAtiva?d.preparacaoRetiradaMinutos??null:null,horariosEntrega:d.entregaAtiva?d.horariosEntrega:[],horariosRetirada:d.retiradaAtiva?d.horariosRetirada:[],instrucoes:d.instrucoes,regiao:r?{nome:r.nome,freteCentavos:r.freteCentavos,gratisAPartirCentavos:r.gratisAPartirCentavos,pedidoMinimoCentavos:r.pedidoMinimoCentavos}:null,cepConsultado:busca??null,aviso:'Condições informativas. Frete, retirada e horário dependem da confirmação da distribuidora. Não altera o total do pedido.'};
+   return {revisao,entregaAtiva:d.entregaAtiva,retiradaAtiva:d.retiradaAtiva,enderecoRetirada:d.retiradaAtiva?d.enderecoRetirada:null,agendamentoRetiradaAtivo:d.retiradaAtiva&&d.agendamentoRetiradaAtivo===true,horariosSolicitaveis:horariosSolicitaveis(d),preparacaoRetiradaMinutos:d.retiradaAtiva?d.preparacaoRetiradaMinutos??null:null,horariosEntrega:d.entregaAtiva?d.horariosEntrega:[],horariosRetirada:d.retiradaAtiva?d.horariosRetirada:[],instrucoes:d.instrucoes,regiao:r?{nome:r.nome,freteCentavos:r.freteCentavos,gratisAPartirCentavos:r.gratisAPartirCentavos,pedidoMinimoCentavos:r.pedidoMinimoCentavos}:null,cepConsultado:busca??null,aviso:'Condições informativas. Frete, retirada e horário dependem da confirmação da distribuidora. Não altera o total do pedido.'};
   },{isolationLevel:Prisma.TransactionIsolationLevel.RepeatableRead});
  }
 }

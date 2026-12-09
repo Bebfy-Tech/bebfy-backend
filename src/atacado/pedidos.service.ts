@@ -35,11 +35,11 @@ export class PedidosService{
   return {perfilId:p.id,validadeAte,itens:json(linhas),condicoes:json(condicoes),total,observacao:d.observacao};
  }
  // Internal transaction helpers for the portal. Never accept precomputed values from HTTP.
- async calcularSolicitacaoPortalTx(tx:Tx,e:number,d:OrcamentoDto,modalidade?:'ENTREGA'|'RETIRADA'){
+ async calcularSolicitacaoPortalTx(tx:Tx,e:number,d:OrcamentoDto,modalidade?:'ENTREGA'|'RETIRADA',horarioRetiradaSolicitado?:string){
   const dados=await this.calcular(tx,e,d);
   if(modalidade){
    const endereco=d.enderecoId?await tx.enderecoClienteB2B.findFirst({where:{empresaId:e,perfilId:d.perfilId,id:d.enderecoId,ativo:true},select:{endereco:true,cep:true}}):null;
-   const entregaPortal=await calcularEntregaPortalTx(tx,e,modalidade,endereco,dados.total);
+   const entregaPortal=await calcularEntregaPortalTx(tx,e,modalidade,endereco,dados.total,horarioRetiradaSolicitado);
    dados.total=new Prisma.Decimal(entregaPortal.total);
    dados.condicoes=json({...dados.condicoes as object,entregaPortal,...(modalidade==='RETIRADA'?{enderecoId:null,enderecoNome:'Retirada no estabelecimento',enderecoEntrega:null}:{})});
   }
@@ -116,7 +116,7 @@ export class PedidosService{
     const snap=snapshotEntregaPortal.parse(condPortal.entregaPortal);
     const endereco=condPortal.enderecoId?await tx.enderecoClienteB2B.findFirst({where:{empresaId:e,perfilId:p.perfilId,id:condPortal.enderecoId,ativo:true},select:{endereco:true,cep:true}}):null;
     const subtotal=p.itens.reduce((s,i)=>s.plus(i.total),new Prisma.Decimal(0));
-    const atual=await calcularEntregaPortalTx(tx,e,snap.modalidade,endereco,subtotal);
+    const atual=await calcularEntregaPortalTx(tx,e,snap.modalidade,endereco,subtotal,snap.horarioRetiradaSolicitado);
     if(JSON.stringify(atual)!==JSON.stringify(snap)||!p.total.eq(atual.total))throw new ConflictException('Condições de atendimento alteradas. Gere nova solicitação.');
     // Fail closed until freight refund and pickup handoff are integrated with the operational lifecycle.
     if(snap.modalidade==='RETIRADA'||!new Prisma.Decimal(snap.frete).isZero())throw new ConflictException('Modalidade ainda em homologação operacional. Não é permitido reservar ou cobrar este pedido.');
