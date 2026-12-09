@@ -1,0 +1,5 @@
+# UX02 — Ficha de cliente
+
+Primeiro lote frontend 0522b5ea323db9539750e0645f7c9f2a91f36ed2: aplica padrão mestre aprovado na UX01. Preserva API /clientes/:id/ficha, edição cadastral, permissões, módulos, política de crédito e proteção de alterações não salvas. Quatro abas Geral, Compras, Fiados, Vasilhames (conforme módulos). Reduz indicadores de listagem a resumo em linha; retira KPIs duplicados do cabeçalho da ficha; cadastro e crédito em blocos compactos, alteração de política sob demanda, resumos comerciais nas respectivas abas. Acrescenta verificações no navegador desktop e mobile. Validação deste commit pendente.
+
+Pendentes: revisar contratos e escopo de UX02 antes de declarar conclusão, incluindo históricos paginados no servidor e integração comercial B2B quando aplicável; não confundir compras varejo e pedidos atacado, nem duplicar exposições de crédito. Revisar visual e acessibilidade, estados sem módulos, permissões e persistência de alterações. Não introduzir campos fictícios ou regras paralelas de crédito.

@@ -19,3 +19,7 @@ Backend 27f150d834fd1509dc5998a2a70a42895c447ad8, CI 48306072815 aprovado; front
 ## Histórico paginado
 
 A consulta gerencial passa a aceitar pagina (1 a 100000), limite (1 a 20) e dias (7, 30 ou 90 para varejo); defaults compatíveis com contrato anterior. Recebimentos continuam excluindo estornos, com ordem estável por data e id e total de registros. Janela de varejo não altera histórico de compras. Testes do novo lote pendentes. Consolidação de fornecedores e análise avançada de giro/atacado não estão concluídas; devem ser tratadas sem poluir a ficha, conforme padrão geral e central de relatórios.
+
+## Validação do histórico e transição para UX02
+
+Backend 73abfa372b6dc54ded0bf08084c9f961f3a8425e: CI 48310964639 aprovado. Frontend a2f06da9d610f160a1847a76b527b65baf0b7901: CI 48311062344 e browser 48311062632 aprovados. Quatro abas preservadas, filtro do varejo e histórico paginado validados. Revisão operacional da ficha em navegador automatizado aprovada; revisão visual local continua pendente. Não declarar encerramento integral de UX01: consolidação de fornecedores, giro e métricas de expedições/devoluções atacado permanecem abertas para tratamento na central de relatórios (etapa 55) ou acesso sob demanda, conforme decisão de simplicidade. Revisão dos testes negativos de cargo/módulo/estorno permanece aberta. P07 conserva as pendências registradas no seu documento.
