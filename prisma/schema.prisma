@@ -137,6 +137,7 @@ model Empresa {
   tabelasPreco TabelaPrecoAtacado[]
   vendedoresAtacado VendedorAtacado[]
   perfisB2B PerfilClienteB2B[]
+  compradoresPortal CompradorPortalB2B[]
 
   orcamentosAtacado OrcamentoAtacado[]
   pedidosAtacado PedidoAtacado[]
@@ -1803,6 +1804,7 @@ model PerfilClienteB2B {
  @@index([empresaId,vendedorId])
  @@index([empresaId,tabelaId])
  enderecos EnderecoClienteB2B[]
+ compradoresPortal CompradorPortalB2B[]
 }
 
 model OrcamentoAtacado {
@@ -2249,3 +2251,32 @@ model VersaoIdentidadeVisual {
    @@id([empresaId,campo,registroId])
    @@unique([campo,escopoIndice,indice])
  }
+
+
+enum SituacaoCompradorPortal {
+ PENDENTE
+ ATIVO
+ BLOQUEADO
+}
+
+model CompradorPortalB2B {
+ id String @id @default(uuid())
+ empresaId Int
+ empresa Empresa @relation(fields:[empresaId],references:[id],onDelete:Restrict)
+ perfilId String?
+ perfil PerfilClienteB2B? @relation(fields:[empresaId,perfilId],references:[empresaId,id],onDelete:Restrict)
+ nome String @db.VarChar(120)
+ email String @db.VarChar(254)
+ senhaHash String? @db.VarChar(100)
+ emailConfirmadoEm DateTime?
+ confirmacaoHash String? @unique @db.VarChar(64)
+ confirmacaoExpiraEm DateTime?
+ situacao SituacaoCompradorPortal @default(PENDENTE)
+ revisao Int @default(0)
+ criadoEm DateTime @default(now())
+ atualizadoEm DateTime @updatedAt
+ @@unique([empresaId,email])
+ @@unique([empresaId,id])
+ @@index([empresaId,situacao,criadoEm])
+ @@index([empresaId,perfilId])
+}

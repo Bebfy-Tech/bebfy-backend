@@ -12,6 +12,7 @@ const compiled=[resolve(process.cwd(),'dist/src/app.module.js'),resolve(process.
 if(!compiled)throw Error('Compile o backend antes do teste.');
 const {AppModule}=require(compiled);
 const {PortalB2BLeituraService}=require(resolve(compiled,'..','atacado/portal-b2b-leitura.service.js'));
+const {PortalB2BContasService}=require(resolve(compiled,'..','atacado/portal-b2b-contas.service.js'));
 describe('Comercial atacado: API real e isolamento',()=>{
  const db=new PrismaClient();let app:INestApplication;
  const base='/atacado/comercial',senha='senha-comercial-QA-2026';
@@ -110,6 +111,46 @@ describe('Comercial atacado: API real e isolamento',()=>{
   await db.perfilClienteB2B.update({where:{id:cliente.body.id},data:{ativo:true}});
   await db.empresaModulo.update({where:{empresaId_modulo:{empresaId:a.e.id,modulo:'TABELA_PRECO_VOLUME'}},data:{ativo:false}});
   expect((await get('/clientes')).status).toBe(403);
+ });
+ it('portal B2B: conta separada, confirmação de e-mail e aprovação comercial isolada',async()=>{
+  const a=await tenant(),b=await tenant(),svc=app.get(PortalB2BContasService);
+  const gestor=await db.usuario.findUniqueOrThrow({where:{funcionarioId:a.funcionario.id}});
+  const operador=await db.usuario.findUniqueOrThrow({where:{funcionarioId:a.operador.id}});
+  const cliente=await db.cliente.create({data:{empresaId:a.e.id,nome:'Comprador QA'}});
+  const tabela=await db.tabelaPrecoAtacado.create({data:{empresaId:a.e.id,nome:'Tabela QA Portal'}});
+  const perfil=await db.perfilClienteB2B.create({data:{empresaId:a.e.id,clienteId:cliente.id,tabelaId:tabela.id}});
+  const externo=await db.cliente.create({data:{empresaId:b.e.id,nome:'Externo'}});
+  const perfilExterno=await db.perfilClienteB2B.create({data:{empresaId:b.e.id,clienteId:externo.id}});
+  const dados={nome:'Comprador Teste',email:' Comprador@Example.invalid '};
+  const {conta,tokenEntrega}=await svc.solicitar(a.e.id,dados);
+  expect(conta).toMatchObject({email:'comprador@example.invalid',situacao:'PENDENTE',perfilId:null,revisao:0});
+  expect(conta).not.toHaveProperty('senhaHash');expect(conta).not.toHaveProperty('confirmacaoHash');
+  const persistida=await db.compradorPortalB2B.findUniqueOrThrow({where:{id:conta.id}});
+  expect(persistida.confirmacaoHash).not.toBe(tokenEntrega);expect(persistida.senhaHash).toBeNull();
+  await expect(svc.solicitar(a.e.id,dados)).rejects.toMatchObject({status:409});
+  expect((await svc.solicitar(b.e.id,dados)).conta.id).not.toBe(conta.id);
+  await expect(svc.aprovar(a.e.id,gestor.id,conta.id,perfil.id,0)).rejects.toMatchObject({status:409});
+  await expect(svc.confirmarEmail(b.e.id,tokenEntrega,senha)).rejects.toMatchObject({status:400});
+  await expect(svc.confirmarEmail(a.e.id,tokenEntrega,'curta')).rejects.toMatchObject({status:400});
+  expect(await svc.confirmarEmail(a.e.id,tokenEntrega,senha)).toEqual({confirmado:true});
+  await expect(svc.confirmarEmail(a.e.id,tokenEntrega,senha)).rejects.toMatchObject({status:400});
+  const verificada=await db.compradorPortalB2B.findUniqueOrThrow({where:{id:conta.id}});
+  expect(verificada.confirmacaoHash).toBeNull();expect(verificada.senhaHash).not.toBe(senha);
+  expect(await bcrypt.compare(senha,verificada.senhaHash!)).toBe(true);
+  await expect(svc.aprovar(a.e.id,operador.id,conta.id,perfil.id,1)).rejects.toMatchObject({status:403});
+  await expect(svc.aprovar(b.e.id,gestor.id,conta.id,perfilExterno.id,1)).rejects.toMatchObject({status:403});
+  await expect(svc.aprovar(a.e.id,gestor.id,conta.id,perfilExterno.id,1)).rejects.toMatchObject({status:400});
+  await expect(db.compradorPortalB2B.update({where:{id:conta.id},data:{perfilId:perfilExterno.id}})).rejects.toThrow();
+  const ativo=await svc.aprovar(a.e.id,gestor.id,conta.id,perfil.id,1);
+  expect(ativo).toMatchObject({situacao:'ATIVO',perfilId:perfil.id,revisao:2});
+  expect(ativo).not.toHaveProperty('senhaHash');
+  await expect(svc.aprovar(a.e.id,gestor.id,conta.id,perfil.id,1)).rejects.toMatchObject({status:409});
+  const bloqueado=await svc.bloquear(a.e.id,gestor.id,conta.id,2);
+  expect(bloqueado.situacao).toBe('BLOQUEADO');
+  expect(await db.logAuditoria.count({where:{empresaId:a.e.id,entidade:'CompradorPortalB2B',entidadeId:conta.id}})).toBe(2);
+  const expirada=await svc.solicitar(a.e.id,{nome:'Expirada QA',email:'expirada@example.invalid'});
+  await db.compradorPortalB2B.update({where:{id:expirada.conta.id},data:{confirmacaoExpiraEm:new Date(Date.now()-1000)}});
+  await expect(svc.confirmarEmail(a.e.id,expirada.tokenEntrega,senha)).rejects.toMatchObject({status:400});
  });
  it('homologa orçamento, endereço, crédito, reserva concorrente, cancelamento e expiração',async()=>{
   const a=await tenant(),b=await tenant(),server=app.getHttpServer();
