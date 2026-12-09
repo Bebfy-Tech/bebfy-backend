@@ -279,7 +279,7 @@ export class PortalB2BCarrinhoService{
     const r=await this.comercial.calcularComboPortal(tx,c.empresaId,perfil.tabelaId,v.data);
     const itens=r.precos.map(i=>({produtoId:i.produtoId,nome:i.produtoNome,unidades:i.unidades,bruto:i.bruto.toString(),total:i.total.toString(),economia:i.descontoValor.toString()}));
     const somar=(campo:'bruto'|'total'|'economia')=>itens.reduce((n,i)=>n.plus(i[campo]),new Prisma.Decimal(0)).toString();
-    return {combo:r.combo,itens,bruto:somar('bruto'),total:somar('total'),economia:somar('economia'),somentePrevia:true,aviso:'Prévia em homologação. Não reserva estoque nem permite comprar o combo.'};
+    return {combo:r.combo,itens,bruto:somar('bruto'),total:somar('total'),economia:somar('economia'),somentePrevia:true,aviso:'Cotação em homologação. Selecione o combo completo no carrinho; a cotação não reserva estoque.'};
    }catch(err){if(err instanceof BadRequestException||err instanceof NotFoundException||err instanceof ConflictException)throw new ConflictException('Combo indisponível nas condições comerciais atuais.');throw err;}
   },{isolationLevel:Prisma.TransactionIsolationLevel.RepeatableRead,timeout:20000});
  }
