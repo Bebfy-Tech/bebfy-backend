@@ -81,14 +81,14 @@ export class PortalB2BLeituraService{
     tx.produto.count({where}),
     tx.produto.findMany({where,skip:(pagina-1)*limite,take:limite,orderBy:[{nome:'asc'},{id:'asc'}],select:{
      id:true,nome:true,marca:true,ml:true,unidadeMedida:true,codigoBarras:true,portalDescricao:true,portalDestaque:true,
-     categoria:{select:{id:true,nome:true}},foto:{select:{produtoId:true}},
+     categoria:{select:{id:true,nome:true,empresaId:true}},foto:{select:{produtoId:true}},
      embalagens:{where:{empresaId:c.empresaId,ativo:true},select:{id:true,nome:true,fatorConversao:true},orderBy:[{fatorConversao:'asc'},{id:'asc'}]},
      faixasPreco:{where:faixas,select:{minimoUnidades:true,precoUnitario:true},orderBy:{minimoUnidades:'asc'}}
     }})
    ]);
    const saldo=await this.disponibilidade(tx,c.empresaId,itens.map(p=>p.id));
    const estado=(produtoId:number,unidades:number)=>saldo===null?'SOB_CONSULTA':(saldo.get(produtoId)??0)>=unidades?'DISPONIVEL':'INDISPONIVEL';
-   return {total,pagina,limite,pedidoMinimo:perfil.pedidoMinimo,itens:itens.map(({foto,faixasPreco,embalagens,...p})=>({...p,temFoto:Boolean(foto),faixas:faixasPreco,disponibilidade:estado(p.id,1),embalagens:embalagens.map(b=>({...b,disponibilidade:estado(p.id,b.fatorConversao)}))})),aviso:'Preços e disponibilidade indicativos; sujeitos à validação e aprovação do pedido.'};
+   return {total,pagina,limite,pedidoMinimo:perfil.pedidoMinimo,itens:itens.map(({foto,faixasPreco,embalagens,categoria,...p})=>({...p,categoria:categoria?.empresaId===c.empresaId?{id:categoria.id,nome:categoria.nome}:null,temFoto:Boolean(foto),faixas:faixasPreco,disponibilidade:estado(p.id,1),embalagens:embalagens.map(b=>({...b,disponibilidade:estado(p.id,b.fatorConversao)}))})),aviso:'Preços e disponibilidade indicativos; sujeitos à validação e aprovação do pedido.'};
   },{isolationLevel:Prisma.TransactionIsolationLevel.RepeatableRead});
  }
  async pedidos(c:CompradorContexto,pagina=1,limite=20){

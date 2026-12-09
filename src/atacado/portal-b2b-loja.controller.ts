@@ -1,0 +1,78 @@
+import {BadRequestException,Body,Controller,Get,Header,HttpCode,Param,Post,Query,Req,StreamableFile,UseGuards} from '@nestjs/common';
+import {Throttle} from '@nestjs/throttler';
+import {z} from 'zod';
+import {PortalB2BAcessoService} from './portal-b2b-acesso.service';
+import {PortalB2BContasService} from './portal-b2b-contas.service';
+import {PortalB2BCompradorGuard} from './portal-b2b-comprador.guard';
+import {PortalB2BLeituraService} from './portal-b2b-leitura.service';
+import {PortalB2BEstudioService} from './portal-b2b-estudio.service';
+import {PortalB2BPerfilService} from './portal-b2b-perfil.service';
+import {PortalB2BCarrinhoService} from './portal-b2b-carrinho.service';
+import {PortalB2BFinanceiroService} from './portal-b2b-financeiro.service';
+import {id} from './comercial.dto';
+function validar<T>(schema:z.ZodType<T>,dados:unknown):T{const v=schema.safeParse(dados);if(!v.success)throw new BadRequestException('Dados inválidos.');return v.data;}
+const pag=z.coerce.number().int().min(1).max(100000);
+const lim=z.coerce.number().int().min(1).max(50);
+type ReqPortal={empresa?:{id:number};headers:{authorization?:string};compradorPortal:Readonly<{empresaId:number;compradorId:string;perfilId:string}>};
+@Controller('atacado/portal-b2b/loja')
+export class PortalB2BLojaController{
+ constructor(private readonly acesso:PortalB2BAcessoService,private readonly contas:PortalB2BContasService,private readonly leitura:PortalB2BLeituraService,private readonly estudio:PortalB2BEstudioService,private readonly perfil:PortalB2BPerfilService,private readonly carrinho:PortalB2BCarrinhoService,private readonly financeiro:PortalB2BFinanceiroService){}
+ // Module remains unavailable. No public sign-up or password-reset token delivery yet.
+ @Post('login')
+ @HttpCode(200)
+ @Throttle({strict:{limit:5,ttl:60000}})
+ @Header('Cache-Control','private, no-store')
+ async login(@Req() req:ReqPortal,@Body() body:unknown){
+  const e=req.empresa?.id??0;
+  await this.acesso.exigirEmpresa(e);
+  const d=validar(z.object({email:z.string().trim().max(254).email(),senha:z.string().min(12).max(72)}).strict(),body);
+  return this.contas.autenticar(e,d.email,d.senha);
+ }
+ @Post('logout')
+ @HttpCode(200)
+ @UseGuards(PortalB2BCompradorGuard)
+ @Header('Cache-Control','private, no-store')
+ sair(@Req() req:ReqPortal){return this.contas.sair(req.compradorPortal.empresaId,req.headers.authorization!.slice(7));}
+ @Get('visual')
+ @UseGuards(PortalB2BCompradorGuard)
+ @Header('Cache-Control','private, no-store')
+ visual(@Req() req:ReqPortal){return this.estudio.visualPublicado(req.compradorPortal.empresaId);}
+ @Get('catalogo')
+ @UseGuards(PortalB2BCompradorGuard)
+ @Header('Cache-Control','private, no-store')
+ catalogo(@Req() req:ReqPortal,@Query('pagina') pagina?:string,@Query('limite') limite?:string,@Query('q') q?:string,@Query('categoriaId') categoriaId?:string){return this.leitura.catalogo(req.compradorPortal,validar(pag,pagina??1),validar(lim,limite??20),validar(z.string().trim().max(160),q??''),validar(z.string().max(100),categoriaId??''));}
+ @Get('categorias')
+ @UseGuards(PortalB2BCompradorGuard)
+ @Header('Cache-Control','private, no-store')
+ categorias(@Req() req:ReqPortal,@Query('pagina') pagina?:string,@Query('limite') limite?:string){return this.leitura.categorias(req.compradorPortal,validar(pag,pagina??1),validar(lim,limite??30));}
+ @Get('catalogo/:id/foto')
+ @UseGuards(PortalB2BCompradorGuard)
+ @Header('Cache-Control','private, no-store')
+ @Header('X-Content-Type-Options','nosniff')
+ async foto(@Req() req:ReqPortal,@Param('id') produtoId:string){const jpeg=await this.leitura.foto(req.compradorPortal,validar(z.coerce.number().int().min(1).max(2147483647),produtoId));return new StreamableFile(jpeg,{type:'image/jpeg',disposition:'inline'});}
+ @Get('conta')
+ @UseGuards(PortalB2BCompradorGuard)
+ @Header('Cache-Control','private, no-store')
+ conta(@Req() req:ReqPortal){return this.perfil.meusDados(req.compradorPortal);}
+ @Get('enderecos')
+ @UseGuards(PortalB2BCompradorGuard)
+ @Header('Cache-Control','private, no-store')
+ enderecos(@Req() req:ReqPortal){return this.perfil.enderecos(req.compradorPortal);}
+ @Get('carrinho')
+ @UseGuards(PortalB2BCompradorGuard)
+ @Header('Cache-Control','private, no-store')
+ consultarCarrinho(@Req() req:ReqPortal){return this.carrinho.consultar(req.compradorPortal);}
+ @Get('pedidos')
+ @UseGuards(PortalB2BCompradorGuard)
+ @Header('Cache-Control','private, no-store')
+ pedidos(@Req() req:ReqPortal,@Query('pagina') pagina?:string,@Query('limite') limite?:string){return this.carrinho.listarPedidos(req.compradorPortal,validar(pag,pagina??1),validar(lim,limite??20));}
+ @Get('pedidos/:id')
+ @UseGuards(PortalB2BCompradorGuard)
+ @Header('Cache-Control','private, no-store')
+ pedido(@Req() req:ReqPortal,@Param('id') pedidoId:string){return this.carrinho.detalhe(req.compradorPortal,validar(id,pedidoId));}
+ @Get('financeiro')
+ @UseGuards(PortalB2BCompradorGuard)
+ @Header('Cache-Control','private, no-store')
+ resumo(@Req() req:ReqPortal){return this.financeiro.resumo(req.compradorPortal);}
+ // Mutations to cart/orders/profile remain internal until transactional session and module checks.
+}

@@ -12,6 +12,7 @@ import {PortalB2BFinanceiroService} from './portal-b2b-financeiro.service';
 import {PortalB2BAcessoService} from './portal-b2b-acesso.service';
 import {PortalB2BCompradorGuard} from './portal-b2b-comprador.guard';
 import {PortalB2BAdminController} from './portal-b2b-admin.controller';
+import {PortalB2BLojaController} from './portal-b2b-loja.controller';
 import {PedidosController} from './pedidos.controller';
 import {PedidosService} from './pedidos.service';
 import {ReservasExpiracaoService} from './reservas-expiracao.service';
@@ -27,5 +28,5 @@ import {DevolucaoAtacadoService} from './devolucao-atacado.service';
 import {DevolucaoAtacadoController} from './devolucao-atacado.controller';
 import {AcertoCargaAtacadoService} from './acerto-carga.service';
 import {AcertoCargaAtacadoController} from './acerto-carga.controller';
-@Module({imports:[PrismaModule],controllers:[ComercialController,PortalB2BAdminController,PedidosController,OperacaoAtacadoController,FrotaAtacadoController,CargaAtacadoController,EntregaAtacadoController,DevolucaoAtacadoController,AcertoCargaAtacadoController],providers:[ComercialService,PortalB2BLeituraService,PortalB2BContasService,PortalB2BPerfilService,PortalB2BVitrineService,PortalB2BEstudioService,PortalB2BCarrinhoService,PortalB2BFinanceiroService,PortalB2BAcessoService,PortalB2BCompradorGuard,PedidosService,ReservasExpiracaoService,OperacaoAtacadoService,FrotaAtacadoService,CargaAtacadoService,EntregaAtacadoService,DevolucaoAtacadoService,AcertoCargaAtacadoService],exports:[ComercialService]})
+@Module({imports:[PrismaModule],controllers:[ComercialController,PortalB2BAdminController,PortalB2BLojaController,PedidosController,OperacaoAtacadoController,FrotaAtacadoController,CargaAtacadoController,EntregaAtacadoController,DevolucaoAtacadoController,AcertoCargaAtacadoController],providers:[ComercialService,PortalB2BLeituraService,PortalB2BContasService,PortalB2BPerfilService,PortalB2BVitrineService,PortalB2BEstudioService,PortalB2BCarrinhoService,PortalB2BFinanceiroService,PortalB2BAcessoService,PortalB2BCompradorGuard,PedidosService,ReservasExpiracaoService,OperacaoAtacadoService,FrotaAtacadoService,CargaAtacadoService,EntregaAtacadoService,DevolucaoAtacadoService,AcertoCargaAtacadoService],exports:[ComercialService]})
 export class ComercialModule {}

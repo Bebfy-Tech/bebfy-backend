@@ -165,6 +165,13 @@ describe('Comercial atacado: API real e isolamento',()=>{
   const gestor=await db.usuario.findUniqueOrThrow({where:{funcionarioId:a.funcionario.id}});
   const operador=await db.usuario.findUniqueOrThrow({where:{funcionarioId:a.operador.id}});
   const admin='/atacado/portal-b2b/admin/compradores';
+  const loja='/atacado/portal-b2b/loja';
+  expect((await request(app.getHttpServer()).post(loja+'/login').set('x-tenant',a.e.slug).send({email:'indisponivel@example.invalid',senha:'senha-invalida-qa'})).status).toBe(403);
+  expect((await request(app.getHttpServer()).get(loja+'/catalogo').set(a.h)).status).toBe(401);
+  for(const rota of ['visual','catalogo','categorias','catalogo/1/foto','conta','enderecos','carrinho','pedidos','financeiro']){
+   expect((await request(app.getHttpServer()).get(loja+'/'+rota).set('x-tenant',a.e.slug).set('Authorization','Bearer '+'A'.repeat(43))).status).toBe(403);
+  }
+
   expect((await request(app.getHttpServer()).get(admin).set('x-tenant',a.e.slug)).status).toBe(401);
   expect((await request(app.getHttpServer()).get(admin).set(a.h)).status).toBe(403);
   await db.empresaModulo.create({data:{empresaId:a.e.id,modulo:'PORTAL_B2B',ativo:true}});
