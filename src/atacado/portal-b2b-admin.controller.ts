@@ -26,6 +26,12 @@ export class PortalB2BAdminController{
  async publicar(@CurrentTenant() e:number,@Req() req:any,@Body() dados:unknown){await this.acesso.exigirEmpresa(e);return this.estudio.publicar(e,req.user.id,dados);}
  @Patch('estudio/descartar')
  async descartar(@CurrentTenant() e:number,@Req() req:any,@Body() dados:unknown){await this.acesso.exigirEmpresa(e);return this.estudio.descartar(e,req.user.id,dados);}
+ @Patch('estudio/imagem')
+ async salvarImagem(@CurrentTenant() e:number,@Req() req:any,@Body() dados:unknown){await this.acesso.exigirEmpresa(e);return this.estudio.salvarImagem(e,req.user.id,dados);}
+ @Get('estudio/historico')
+ async historico(@CurrentTenant() e:number,@Req() req:any,@Query('pagina') pagina?:string){await this.acesso.exigirEmpresa(e);return this.estudio.historico(e,req.user.id,validar(z.coerce.number().int().min(1).max(100000),pagina??1));}
+ @Patch('estudio/restaurar')
+ async restaurar(@CurrentTenant() e:number,@Req() req:any,@Body() dados:unknown){await this.acesso.exigirEmpresa(e);return this.estudio.restaurarRascunho(e,req.user.id,dados);}
  @Get('vitrine')
  async listarVitrine(@CurrentTenant() e:number,@Req() req:any,@Query('pagina') pagina?:string,@Query('limite') limite?:string,@Query('q') q?:string){
   await this.acesso.exigirEmpresa(e);

@@ -139,6 +139,7 @@ model Empresa {
   perfisB2B PerfilClienteB2B[]
   compradoresPortal CompradorPortalB2B[]
   estudioPortal EstudioPortalB2B?
+  versoesEstudioPortal VersaoEstudioPortalB2B[]
 
   orcamentosAtacado OrcamentoAtacado[]
   pedidosAtacado PedidoAtacado[]
@@ -2316,4 +2317,14 @@ model EstudioPortalB2B {
  atualizadoEm DateTime @updatedAt
  publicadoEm DateTime?
  atualizadoPor String
+}
+
+model VersaoEstudioPortalB2B {
+ empresaId Int
+ empresa Empresa @relation(fields:[empresaId],references:[id],onDelete:Cascade)
+ revisao Int
+ configuracao Json
+ publicadoEm DateTime
+ publicadoPor String?
+ @@id([empresaId,revisao])
 }
