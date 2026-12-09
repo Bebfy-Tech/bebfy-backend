@@ -2288,6 +2288,7 @@ model CompradorPortalB2B {
  criadoEm DateTime @default(now())
  atualizadoEm DateTime @updatedAt
  sessoes SessaoCompradorPortal[]
+ carrinho CarrinhoCompradorPortal?
  @@unique([empresaId,email])
  @@unique([empresaId,id])
  @@index([empresaId,situacao,criadoEm])
@@ -2327,4 +2328,14 @@ model VersaoEstudioPortalB2B {
  publicadoEm DateTime
  publicadoPor String?
  @@id([empresaId,revisao])
+}
+
+model CarrinhoCompradorPortal {
+ empresaId Int
+ compradorId String
+ comprador CompradorPortalB2B @relation(fields:[empresaId,compradorId],references:[empresaId,id],onDelete:Cascade)
+ revisao Int @default(0)
+ itens Json
+ atualizadoEm DateTime @updatedAt
+ @@id([empresaId,compradorId])
 }

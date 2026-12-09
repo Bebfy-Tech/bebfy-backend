@@ -16,6 +16,7 @@ const {PortalB2BContasService}=require(resolve(compiled,'..','atacado/portal-b2b
 const {PortalB2BPerfilService}=require(resolve(compiled,'..','atacado/portal-b2b-perfil.service.js'));
 const {PortalB2BVitrineService}=require(resolve(compiled,'..','atacado/portal-b2b-vitrine.service.js'));
 const {PortalB2BEstudioService}=require(resolve(compiled,'..','atacado/portal-b2b-estudio.service.js'));
+const {PortalB2BCarrinhoService}=require(resolve(compiled,'..','atacado/portal-b2b-carrinho.service.js'));
 describe('Comercial atacado: API real e isolamento',()=>{
  const db=new PrismaClient();let app:INestApplication;
  const base='/atacado/comercial',senha='senha-comercial-QA-2026';
@@ -348,6 +349,49 @@ describe('Comercial atacado: API real e isolamento',()=>{
   expect((await svc.visualPublicado(b.e.id)).configuracao.titulo).toBe(inicial.publicada.titulo);
   expect(await db.identidadeVisualEmpresa.findUnique({where:{empresaId:a.e.id}})).toBeNull();
   expect((await request(app.getHttpServer()).get('/atacado/portal-b2b/admin/estudio').set(a.h)).status).toBe(403);
+ });
+ it('portal B2B: carrinho por conta, revisão concorrente e recálculo comercial',async()=>{
+  const a=await tenant(),b=await tenant(),contas=app.get(PortalB2BContasService),svc=app.get(PortalB2BCarrinhoService);
+  const gestor=await db.usuario.findUniqueOrThrow({where:{funcionarioId:a.funcionario.id}});
+  const tabela=await db.tabelaPrecoAtacado.create({data:{empresaId:a.e.id,nome:'Tabela carrinho QA'}});
+  const cliente=await db.cliente.create({data:{empresaId:a.e.id,nome:'Cliente carrinho QA'}});
+  const perfil=await db.perfilClienteB2B.create({data:{empresaId:a.e.id,clienteId:cliente.id,tabelaId:tabela.id,pedidoMinimo:20}});
+  async function comprador(email:string){
+   const s=await contas.solicitar(a.e.id,{nome:'Comprador QA',email});
+   await contas.confirmarEmail(a.e.id,s.tokenEntrega,senha);
+   const c=await contas.aprovar(a.e.id,gestor.id,s.conta.id,perfil.id,1);
+   return {empresaId:a.e.id,compradorId:c.id,perfilId:perfil.id};
+  }
+  const c=await comprador('cart1@example.invalid'),vizinho=await comprador('cart2@example.invalid');
+  const p=await db.produto.create({data:{empresaId:a.e.id,nome:'Produto QA',ncm:'22021000',portalPublicado:true,portalNcmRevisado:'22021000',precoCusto:2,estoqueAtual:100}});
+  const outro=await db.produto.create({data:{empresaId:b.e.id,nome:'Outro tenant QA'}});
+  const caixa=await db.produtoEmbalagem.create({data:{empresaId:a.e.id,produtoId:p.id,nome:'Caixa 6',fatorConversao:6,precoVenda:999}});
+  await db.faixaPrecoAtacado.createMany({data:[{empresaId:a.e.id,tabelaId:tabela.id,produtoId:p.id,minimoUnidades:1,precoUnitario:5},{empresaId:a.e.id,tabelaId:tabela.id,produtoId:p.id,minimoUnidades:6,precoUnitario:4}]});
+  expect((await svc.consultar(c)).revisao).toBe(0);
+  const linha={produtoId:p.id,embalagemId:caixa.id,quantidade:1};
+  await expect(svc.salvar(c,{revisao:0,itens:[{...linha,precoUnitario:1}]})).rejects.toMatchObject({status:400});
+  await expect(svc.salvar(c,{revisao:0,itens:[linha,linha]})).rejects.toMatchObject({status:400});
+  await expect(svc.salvar(c,{revisao:0,itens:[{produtoId:outro.id,embalagemId:null,quantidade:1}]})).rejects.toMatchObject({status:400});
+  const salvo=await svc.salvar(c,{revisao:0,itens:[linha]});
+  expect(salvo.revisao).toBe(1);expect(salvo.total).toBe('24');expect(salvo.minimoAtingido).toBe(true);
+  expect(salvo.itens[0]).toMatchObject({unidades:6,precoUnitario:'4',precoEmbalagem:'24'});
+  expect(salvo.itens[0]).not.toHaveProperty('custoTotal');
+  expect((await svc.consultar(vizinho)).itens).toEqual([]);
+  await expect(svc.consultar({...c,empresaId:b.e.id})).rejects.toMatchObject({status:401});
+  const concorrentes=await Promise.allSettled([svc.salvar(c,{revisao:1,itens:[{...linha,quantidade:2}]}),svc.salvar(c,{revisao:1,itens:[{...linha,quantidade:3}]})]);
+  expect(concorrentes.filter(r=>r.status==='fulfilled')).toHaveLength(1);
+  expect(concorrentes.filter(r=>r.status==='rejected')).toHaveLength(1);
+  const atual=await svc.consultar(c);expect(atual.revisao).toBe(2);
+  await db.faixaPrecoAtacado.updateMany({where:{empresaId:a.e.id,tabelaId:tabela.id,produtoId:p.id,minimoUnidades:6},data:{precoUnitario:3}});
+  await db.tabelaPrecoAtacado.update({where:{id:tabela.id},data:{revisao:{increment:1}}});
+  const recotado=await svc.consultar(c);
+  expect(Number(recotado.total)).toBe(atual.itens[0].quantidade*18);
+  await db.produto.update({where:{id:p.id},data:{portalPublicado:false}});
+  const oculto=await svc.consultar(c);expect(oculto.total).toBeNull();expect(oculto.itens[0].situacao).toBe('INDISPONIVEL');
+  const vazio=await svc.salvar(c,{revisao:2,itens:[]});expect(vazio.itens).toEqual([]);expect(vazio.minimoAtingido).toBe(false);
+  expect((await db.produto.findUniqueOrThrow({where:{id:p.id}})).estoqueAtual).toBe(100);
+  expect(await db.pedidoAtacado.count({where:{empresaId:a.e.id}})).toBe(0);
+  expect(await db.orcamentoAtacado.count({where:{empresaId:a.e.id}})).toBe(0);
  });
  it('homologa orçamento, endereço, crédito, reserva concorrente, cancelamento e expiração',async()=>{
   const a=await tenant(),b=await tenant(),server=app.getHttpServer();
