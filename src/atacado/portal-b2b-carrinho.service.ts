@@ -24,7 +24,7 @@ const resumoPedido={id:true,status:true,faseOperacional:true,revisao:true,total:
 const acompanhamentoPedido={...resumoPedido,condicoes:true,retiradaRecebedor:true,carregamentoEm:true,reservaAte:true} as const;
 type DadosAcompanhamento={status:string;faseOperacional:string;condicoes:Prisma.JsonValue;retiradaRecebedor:string|null;carregamentoEm:Date|null;reservaAte:Date|null};
 function acompanhamentoRetirada(p:DadosAcompanhamento,agora:Date){
- const c=p.condicoes as {entregaPortal?:unknown}|null;
+ const c=p.condicoes as {entregaPortal?:unknown;agendaRetiradaConfirmada?:string}|null;
  const entrega=snapshotEntregaPortal.safeParse(c?.entregaPortal);
  if(!entrega.success||entrega.data.modalidade!=='RETIRADA')return null;
  let situacao:'AGUARDANDO_CONFIRMACAO'|'EM_PREPARACAO'|'PRONTO_RETIRADA'|'RETIRADO'|'PRAZO_ENCERRADO'|'CANCELADO'|'INDISPONIVEL'='INDISPONIVEL';
@@ -33,7 +33,7 @@ function acompanhamentoRetirada(p:DadosAcompanhamento,agora:Date){
  else if(p.status==='EXPIRADO'||p.status==='RESERVADO'&&(!p.reservaAte||p.reservaAte<=agora))situacao='PRAZO_ENCERRADO';
  else if(p.status==='RASCUNHO')situacao='AGUARDANDO_CONFIRMACAO';
  else if(p.status==='RESERVADO')situacao=p.faseOperacional==='CONFERIDO'&&p.carregamentoEm?'PRONTO_RETIRADA':'EM_PREPARACAO';
- return {situacao,local:entrega.data.endereco,prontoEm:situacao==='PRONTO_RETIRADA'?p.carregamentoEm:null,retirarAte:situacao==='PRONTO_RETIRADA'?p.reservaAte:null};
+ return {situacao,local:entrega.data.endereco,...(entrega.data.horarioRetiradaSolicitado?{horarioSolicitado:entrega.data.horarioRetiradaSolicitado,vagaConfirmada:c?.agendaRetiradaConfirmada===entrega.data.horarioRetiradaSolicitado&&!['CANCELADO','PRAZO_ENCERRADO'].includes(situacao)}:{}),prontoEm:situacao==='PRONTO_RETIRADA'?p.carregamentoEm:null,retirarAte:situacao==='PRONTO_RETIRADA'?p.reservaAte:null};
 }
 const detalhePedido={...acompanhamentoPedido,orcamento:{select:{observacao:true,validadeAte:true}},itens:{select:{produtoId:true,unidades:true,total:true,snapshot:true},orderBy:{produtoId:'asc' as const}}} as const;
 const finalizarDto=z.object({revisao:z.number().int().min(1).max(2147483646),enderecoId:z.string().trim().min(1).max(80).nullable(),modalidade:modalidadePortal.optional(),horarioRetiradaSolicitado:horarioSolicitadoDto.optional(),pagamento:z.enum(['AVISTA','PRAZO']),observacao:z.string().trim().max(1000).nullable()}).strict();

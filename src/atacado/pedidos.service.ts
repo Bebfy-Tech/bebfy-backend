@@ -8,7 +8,7 @@ import {escolherDeposito} from '../produtos/depositos/operacao-deposito';
 import {travarProduto} from '../produtos/lotes/rastreabilidade';
 import {lockEmpresaDepositos} from '../saas/depositos-entitlement';
 import type {OrcamentoDto} from './pedidos.dto';
-import {calcularEntregaPortalTx,snapshotEntregaPortal} from './portal-b2b-entrega.service';
+import {calcularEntregaPortalTx,snapshotEntregaPortal,confirmarVagaRetiradaTx} from './portal-b2b-entrega.service';
 type Tx=Prisma.TransactionClient;
 const json=(x:unknown):Prisma.InputJsonValue=>JSON.parse(JSON.stringify(x));
 type ItemSnapshot={produtoId:number;produtoNome:string;embalagemId:string|null;embalagemNome:string;quantidade:number;fator:number;unidades:number;total:string;precoUnitario:string;descontoPercentual:string};
@@ -86,6 +86,23 @@ export class PedidosService{
  async consultarPedido(e:number,id:string){return this.fichaPedido(this.db,e,id)}
  async consultarOrcamento(e:number,id:string){return this.fichaOrcamento(this.db,e,id)}
  async listarPedidos(e:number,pagina:number){const where={empresaId:e};const [total,itens]=await this.db.$transaction([this.db.pedidoAtacado.count({where}),this.db.pedidoAtacado.findMany({where,orderBy:[{criadoEm:'desc'},{id:'desc'}],skip:(pagina-1)*20,take:20,include:{_count:{select:{itens:true}}}})]);return {total,pagina,limite:20,itens}}
+ async confirmarAgendaRetirada(e:number,a:string,id:string,rev:number){
+  return this.comercial.serial(async tx=>{
+   await this.permitido(tx,e);
+   const p=await this.fichaPedido(tx,e,id);
+   if(p.status!=='RASCUNHO'||p.revisao!==rev)throw new ConflictException('Pedido alterado ou já processado.');
+   const origem=await tx.solicitacaoPedidoPortal.findUnique({where:{empresaId_pedidoId:{empresaId:e,pedidoId:id}},select:{comprador:{select:{situacao:true,perfilId:true}}}});
+   if(!origem||origem.comprador.situacao!=='ATIVO'||origem.comprador.perfilId!==p.perfilId)throw new ConflictException('Solicitação do portal indisponível.');
+   const cond=p.condicoes as {entregaPortal?:unknown;agendaRetiradaConfirmada?:string};
+   const snap=snapshotEntregaPortal.safeParse(cond.entregaPortal);
+   if(!snap.success||snap.data.modalidade!=='RETIRADA'||!snap.data.horarioRetiradaSolicitado||cond.agendaRetiradaConfirmada)throw new ConflictException('Pedido sem horário pendente de confirmação.');
+   const horario=snap.data.horarioRetiradaSolicitado;
+   await confirmarVagaRetiradaTx(tx,e,horario,snap.data.endereco);
+   const atual=await tx.pedidoAtacado.update({where:{id},data:{condicoes:json({...p.condicoes as object,agendaRetiradaConfirmada:horario}),revisao:{increment:1}}});
+   await this.comercial.audit(tx,e,a,'PedidoAtacado',id,'CONFIRMAR_VAGA_RETIRADA',{horario,semReservaEstoque:true});
+   return atual;
+  });
+ }
  async aprovar(e:number,a:string,id:string,d:{revisao:number;depositoId:string;horas:number}){
   return this.comercial.serial(async tx=>{
    await lockEmpresaDepositos(tx,e);
@@ -111,12 +128,12 @@ export class PedidosService{
    await tx.$queryRaw`SELECT "id" FROM "Deposito" WHERE "empresaId"=${e} AND "id"=${dep.id} FOR UPDATE`;
    const origemPortal=await tx.solicitacaoPedidoPortal.findUnique({where:{empresaId_pedidoId:{empresaId:e,pedidoId:p.id}},select:{comprador:{select:{situacao:true,perfilId:true}}}});
    if(origemPortal&&(origemPortal.comprador.situacao!=='ATIVO'||origemPortal.comprador.perfilId!==p.perfilId))throw new ConflictException('Comprador do portal indisponível.');
-   const condPortal=p.condicoes as {entregaPortal?:unknown;enderecoId?:string|null};
+   const condPortal=p.condicoes as {entregaPortal?:unknown;enderecoId?:string|null;agendaRetiradaConfirmada?:string};
    if(origemPortal&&condPortal.entregaPortal!==undefined){
     const snap=snapshotEntregaPortal.parse(condPortal.entregaPortal);
     const endereco=condPortal.enderecoId?await tx.enderecoClienteB2B.findFirst({where:{empresaId:e,perfilId:p.perfilId,id:condPortal.enderecoId,ativo:true},select:{endereco:true,cep:true}}):null;
     const subtotal=p.itens.reduce((s,i)=>s.plus(i.total),new Prisma.Decimal(0));
-    const atual=await calcularEntregaPortalTx(tx,e,snap.modalidade,endereco,subtotal,snap.horarioRetiradaSolicitado);
+    const atual=await calcularEntregaPortalTx(tx,e,snap.modalidade,endereco,subtotal,snap.horarioRetiradaSolicitado,!!snap.horarioRetiradaSolicitado&&condPortal.agendaRetiradaConfirmada===snap.horarioRetiradaSolicitado);
     if(JSON.stringify(atual)!==JSON.stringify(snap)||!p.total.eq(atual.total))throw new ConflictException('Condições de atendimento alteradas. Gere nova solicitação.');
     // Fail closed until freight refund and pickup handoff are integrated with the operational lifecycle.
     if(snap.modalidade==='RETIRADA'||!new Prisma.Decimal(snap.frete).isZero())throw new ConflictException('Modalidade ainda em homologação operacional. Não é permitido reservar ou cobrar este pedido.');
