@@ -1,7 +1,8 @@
 import {BadRequestException,ForbiddenException,Injectable,NotFoundException} from '@nestjs/common';
 import {Prisma} from '@prisma/client';
 import {PrismaService} from '../core/prisma/prisma.service';
-import {exigirVigencia} from './precos-regras';
+import {diaComercial,exigirVigencia} from './precos-regras';
+import {consultarModulos} from '../common/modulos/plano-modulos';
 
 type Tx=Prisma.TransactionClient;
 // This context is server-owned. Never construct it from buyer-supplied query/body parameters.
@@ -19,18 +20,63 @@ export class PortalB2BLeituraService{
   if(!p)throw new ForbiddenException('Perfil comercial indisponível.');
   return p;
  }
+ private async faixasAutorizadas(tx:Tx,c:CompradorContexto,tabelaId:string|null){
+  if(!tabelaId)throw new ForbiddenException('Catálogo comercial indisponível.');
+  const tabela=await tx.tabelaPrecoAtacado.findFirst({where:{empresaId:c.empresaId,id:tabelaId},select:{id:true,ativo:true,vigenciaInicio:true,vigenciaFim:true}});
+  if(!tabela)throw new ForbiddenException('Catálogo comercial indisponível.');
+  exigirVigencia(tabela);
+  return {empresaId:c.empresaId,tabelaId:tabela.id};
+ }
+ private produtosAutorizados(faixas:{empresaId:number;tabelaId:string}):Prisma.ProdutoWhereInput{
+  return {empresaId:faixas.empresaId,ativo:true,portalPublicado:true,ncm:{equals:this.db.produto.fields.portalNcmRevisado},faixasPreco:{some:{...faixas,minimoUnidades:1}}};
+ }
+ // The largest free balance of a single sales warehouse, never the sum of
+ // different warehouses. This mirrors the order approval constraint.
+ private async disponibilidade(tx:Tx,e:number,ids:number[]){
+  const modulos=await consultarModulos(tx,e);
+  if(!modulos.MULTI_DEPOSITOS)return null;
+  const resultado=new Map<number,number>();
+  if(!ids.length)return resultado;
+  const saldos=await tx.saldoDeposito.findMany({where:{empresaId:e,produtoId:{in:ids},deposito:{empresaId:e,ativo:true,permiteVenda:true}},select:{produtoId:true,depositoId:true,quantidade:true,reservada:true,avariada:true,quarentena:true}});
+  // Aggregate expired usable units in SQL rather than loading every lot.
+  const vencidos=await tx.$queryRaw<{produtoId:number;depositoId:string;vencido:bigint}[]>`
+   SELECT l."produtoId",l."depositoId",SUM(GREATEST(0,l."quantidade"-l."avariada"-l."quarentena")) AS "vencido"
+   FROM "LoteProduto" l JOIN "Deposito" d ON d."empresaId"=l."empresaId" AND d."id"=l."depositoId"
+   WHERE l."empresaId"=${e} AND l."produtoId" IN (${Prisma.join(ids)}) AND l."dataVencimento"<${diaComercial()} AND l."quantidade">0 AND d."ativo" AND d."permiteVenda"
+   GROUP BY l."produtoId",l."depositoId"`;
+  const expirados=new Map(vencidos.map(v=>[v.produtoId+':'+v.depositoId,Number(v.vencido)]));
+  for(const saldo of saldos){
+   const livre=Math.max(0,saldo.quantidade-saldo.reservada-saldo.avariada-saldo.quarentena-(expirados.get(saldo.produtoId+':'+saldo.depositoId)??0));
+   resultado.set(saldo.produtoId,Math.max(livre,resultado.get(saldo.produtoId)??0));
+  }
+  return resultado;
+ }
+ async categorias(c:CompradorContexto,pagina=1,limite=30){
+  this.pagina(pagina,limite);
+  return this.db.$transaction(async tx=>{
+   const perfil=await this.perfil(tx,c),faixas=await this.faixasAutorizadas(tx,c,perfil.tabelaId);
+   const where:Prisma.CategoriaWhereInput={empresaId:c.empresaId,produtos:{some:this.produtosAutorizados(faixas)}};
+   const [total,itens]=await Promise.all([tx.categoria.count({where}),tx.categoria.findMany({where,skip:(pagina-1)*limite,take:limite,orderBy:[{nome:'asc'},{id:'asc'}],select:{id:true,nome:true}})]);
+   return {total,pagina,limite,itens};
+  },{isolationLevel:Prisma.TransactionIsolationLevel.RepeatableRead});
+ }
+ async foto(c:CompradorContexto,produtoId:number){
+  if(!Number.isSafeInteger(produtoId)||produtoId<1||produtoId>2147483647)throw new BadRequestException('Produto inválido.');
+  return this.db.$transaction(async tx=>{
+   const perfil=await this.perfil(tx,c),faixas=await this.faixasAutorizadas(tx,c,perfil.tabelaId);
+   const p=await tx.produto.findFirst({where:{...this.produtosAutorizados(faixas),id:produtoId},select:{foto:{select:{jpeg:true}}}});
+   if(!p?.foto)throw new NotFoundException('Foto indisponível.');
+   return p.foto.jpeg;
+  },{isolationLevel:Prisma.TransactionIsolationLevel.RepeatableRead});
+ }
  async catalogo(c:CompradorContexto,pagina=1,limite=20,q='',categoriaId=''){
   this.pagina(pagina,limite);
   if(typeof q!=='string'||q.length>160||typeof categoriaId!=='string'||categoriaId.length>100)throw new BadRequestException('Filtros inválidos.');
   return this.db.$transaction(async tx=>{
    const perfil=await this.perfil(tx,c);
-   if(!perfil.tabelaId)throw new ForbiddenException('Catálogo comercial indisponível.');
-   const tabela=await tx.tabelaPrecoAtacado.findFirst({where:{empresaId:c.empresaId,id:perfil.tabelaId},select:{id:true,ativo:true,vigenciaInicio:true,vigenciaFim:true,revisao:true}});
-   if(!tabela)throw new ForbiddenException('Catálogo comercial indisponível.');
-   exigirVigencia(tabela);
-   const faixas={empresaId:c.empresaId,tabelaId:tabela.id};
+   const faixas=await this.faixasAutorizadas(tx,c,perfil.tabelaId);
    const termo=q.trim(),texto={contains:termo,mode:Prisma.QueryMode.insensitive};
-   const where:Prisma.ProdutoWhereInput={empresaId:c.empresaId,ativo:true,portalPublicado:true,ncm:{equals:this.db.produto.fields.portalNcmRevisado},faixasPreco:{some:{...faixas,minimoUnidades:1}},...(categoriaId?{categoriaId,categoria:{empresaId:c.empresaId}}:{}),...(termo?{OR:[{nome:texto},{marca:texto},{codigoBarras:texto}]}:{})};
+   const where:Prisma.ProdutoWhereInput={...this.produtosAutorizados(faixas),...(categoriaId?{categoriaId,categoria:{empresaId:c.empresaId}}:{}),...(termo?{OR:[{nome:texto},{marca:texto},{codigoBarras:texto}]}:{})};
    const [total,itens]=await Promise.all([
     tx.produto.count({where}),
     tx.produto.findMany({where,skip:(pagina-1)*limite,take:limite,orderBy:[{nome:'asc'},{id:'asc'}],select:{
@@ -40,7 +86,9 @@ export class PortalB2BLeituraService{
      faixasPreco:{where:faixas,select:{minimoUnidades:true,precoUnitario:true},orderBy:{minimoUnidades:'asc'}}
     }})
    ]);
-   return {total,pagina,limite,pedidoMinimo:perfil.pedidoMinimo,itens:itens.map(({foto,faixasPreco,...p})=>({...p,temFoto:Boolean(foto),faixas:faixasPreco})),aviso:'Preços de referência sujeitos à validação comercial do pedido. Disponibilidade não confirmada.'};
+   const saldo=await this.disponibilidade(tx,c.empresaId,itens.map(p=>p.id));
+   const estado=(produtoId:number,unidades:number)=>saldo===null?'SOB_CONSULTA':(saldo.get(produtoId)??0)>=unidades?'DISPONIVEL':'INDISPONIVEL';
+   return {total,pagina,limite,pedidoMinimo:perfil.pedidoMinimo,itens:itens.map(({foto,faixasPreco,embalagens,...p})=>({...p,temFoto:Boolean(foto),faixas:faixasPreco,disponibilidade:estado(p.id,1),embalagens:embalagens.map(b=>({...b,disponibilidade:estado(p.id,b.fatorConversao)}))})),aviso:'Preços e disponibilidade indicativos; sujeitos à validação e aprovação do pedido.'};
   },{isolationLevel:Prisma.TransactionIsolationLevel.RepeatableRead});
  }
  async pedidos(c:CompradorContexto,pagina=1,limite=20){
