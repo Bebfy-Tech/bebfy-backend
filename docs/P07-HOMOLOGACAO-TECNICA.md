@@ -56,3 +56,12 @@ Amplia os mesmos perfis, depois dos cenários de varejo, com 20/100 lotes por em
 ## Resultado do terceiro ensaio
 
 Execução 48153520423: ambos os perfis aprovados. Extended: crédito B2B p50/p95 7,04/10,56 ms; histórico de lotes 9,32/12,94 ms; consulta de produtos 18,41/34,17 ms; venda 61,22/101,03 ms. CI 48153520301 aprovado. Impressão integrada frontend 48154076017 ainda em execução. A revisão final automatizada permanece pendente desse resultado. P05/P06 mantidas abertas para revisão de segurança das etapas 59/63 conforme decisão de continuidade; sem autorização para contornar bloqueios ou publicar.
+
+## Consolidação das validações de desenvolvimento — 09/12/2026
+
+- Backend 19bc185df58cba524b1efd0808b916e72bdf8193: CI 48154592276 aprovado (build/testes e migrações).
+- Frontend 0b7fdf7aed8b0807791631f411a1eb45d8630c9a: integração de impressão no navegador 48154076017 aprovada; CI 48154076291 aprovado.
+- Frontend 7824a18785025886f45b3526137faad3982ef731: CI 48155376858 e browser 48155376778 aprovados, incluindo ficha gerencial.
+- Frontend 08f3eab6e6824b61bf2746bf151dd32c540a9082: CI 48196153938 e browser 48196154141 aprovados após simplificação em quatro abas.
+
+Aprovações limitadas às versões e cenários executados. Ensaio sintético de desempenho não é SLA. Homologação local, impressoras reais, ambiente de nuvem e critérios de liberação de P05/P06 continuam pendentes. Não se declara encerramento integral da P07 sem revisão das demais evidências de recuperação e cobertura operacional.

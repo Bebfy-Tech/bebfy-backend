@@ -30,10 +30,12 @@ export class DepositosService{
  })}
  async acessos(e:number,a:AtorDeposito,id:string){this.gerenciar(a);await this.dep(this.db,e,id,false);return this.db.acessoDeposito.findMany({where:{empresaId:e,depositoId:id},include:{funcionario:{select:{id:true,nome:true,codigo:true,ativo:true}}}})}
  async acesso(e:number,a:AtorDeposito,id:string,funcionarioId:string,d:AcessoDepositoDto){this.gerenciar(a);return this.tx(async tx=>{await this.lockDep(tx,e,[id]);await this.dep(tx,e,id,false);const f=await tx.funcionario.findFirst({where:{empresaId:e,id:funcionarioId,ativo:true}});if(!f)throw new NotFoundException('Funcionário indisponível.');if(d.permissoes.length&&!d.permissoes.includes('CONSULTAR'))throw new BadRequestException('Acesso operacional requer consulta.');const where={empresaId_depositoId_funcionarioId:{empresaId:e,depositoId:id,funcionarioId}};if(!d.permissoes.length)await tx.acessoDeposito.deleteMany({where:{empresaId:e,depositoId:id,funcionarioId}});else await tx.acessoDeposito.upsert({where,create:{empresaId:e,depositoId:id,funcionarioId,permissoes:d.permissoes},update:{permissoes:d.permissoes}});await tx.logAuditoria.create({data:{empresaId:e,usuarioId:a.id,acao:'PERMISSOES_DEPOSITO',entidade:'Deposito',entidadeId:id}});return {ok:true}})}
- async saldos(e:number,a:AtorDeposito,id?:string,q?:string,pagina?:string){
+ async saldos(e:number,a:AtorDeposito,id?:string,q?:string,pagina?:string,produtoId?:string){
   const page=pag(pagina),term=(q??'').trim().slice(0,120);
+  const produto=produtoId===undefined?undefined:Number(produtoId);
+  if(produtoId!==undefined&&(!/^\d+$/.test(produtoId)||!Number.isSafeInteger(produto)||produto!<1||produto!>2147483647))throw new BadRequestException('Produto inválido.');
   if(id){await this.dep(this.db,e,id,false);await this.permitir(this.db,e,id,a,'CONSULTAR')}
-  const where:Prisma.SaldoDepositoWhereInput={empresaId:e,...(id?{depositoId:id}:{}),deposito:this.visiveis(a),...(term?{produto:{OR:[{nome:{contains:term,mode:'insensitive'}},{codigoBarras:term}]}}:{})};
+  const where:Prisma.SaldoDepositoWhereInput={empresaId:e,...(produto!==undefined?{produtoId:produto}:{}),...(id?{depositoId:id}:{}),deposito:this.visiveis(a),...(term?{produto:{OR:[{nome:{contains:term,mode:'insensitive'}},{codigoBarras:term}]}}:{})};
   const [total,rows]=await this.db.$transaction([this.db.saldoDeposito.count({where}),this.db.saldoDeposito.findMany({where,include:{produto:{select:{id:true,nome:true,codigoBarras:true,precoCusto:true,estoqueMinimo:true}},deposito:{select:{id:true,nome:true,codigo:true}}},orderBy:[{produtoId:'asc'},{depositoId:'asc'}],skip:(page-1)*50,take:50})]);
   const custos=gestor(a)?null:await this.db.acessoDeposito.findMany({where:{empresaId:e,funcionarioId:a.funcionarioId,permissoes:{has:'CUSTO'}},select:{depositoId:true}});
   const hoje=new Date(new Date(Date.now()-3*3600000).toISOString().slice(0,10)+'T00:00:00.000Z');const limite=new Date(hoje.getTime()+30*86400000);
