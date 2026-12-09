@@ -250,6 +250,18 @@ export class PortalB2BCarrinhoService{
  }
  // Read-only preview, scoped to the authenticated buyer's current commercial table.
  // Do not publish a purchasable combo until cart persistence and approval are integrated.
+ async listarCombos(c:Contexto,pagina=1){
+  if(!Number.isSafeInteger(pagina)||pagina<1||pagina>100000)throw new BadRequestException('Página inválida.');
+  return this.db.$transaction(async tx=>{
+   const perfil=await this.perfil(tx,c),dia=diaComercial();
+   const tabela=await tx.tabelaPrecoAtacado.findFirst({where:{empresaId:c.empresaId,id:perfil.tabelaId}});
+   if(!tabela)throw new ForbiddenException('Condições comerciais indisponíveis.');
+   exigirVigencia(tabela,dia);
+   const where:Prisma.ComboPortalB2BWhereInput={empresaId:c.empresaId,tabelaId:perfil.tabelaId,ativo:true,inicio:{lte:dia},fim:{gte:dia},itens:{some:{},every:{produto:{empresaId:c.empresaId,ativo:true,portalPublicado:true,ncm:{equals:this.db.produto.fields.portalNcmRevisado},faixasPreco:{some:{empresaId:c.empresaId,tabelaId:perfil.tabelaId,minimoUnidades:1}}}}}};
+   const [total,itens]=await Promise.all([tx.comboPortalB2B.count({where}),tx.comboPortalB2B.findMany({where,skip:(pagina-1)*8,take:8,orderBy:[{nome:'asc'},{id:'asc'}],select:{id:true,revisao:true,nome:true,descontoBps:true,fim:true,itens:{orderBy:{produtoId:'asc'},select:{produtoId:true,unidades:true,produto:{select:{nome:true}}}}}})]);
+   return {total,pagina,limite:8,itens:itens.map(i=>({...i,fim:i.fim.toISOString().slice(0,10)})),somentePrevia:true};
+  },{isolationLevel:Prisma.TransactionIsolationLevel.RepeatableRead});
+ }
  async cotarCombo(c:Contexto,body:unknown,tokenHttp?:string){
   const v=selecaoComboDto.safeParse(body);if(!v.success)throw new BadRequestException('Seleção de combo inválida.');
   return this.db.$transaction(async tx=>{
