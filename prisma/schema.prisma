@@ -139,6 +139,7 @@ model Empresa {
   perfisB2B PerfilClienteB2B[]
   compradoresPortal CompradorPortalB2B[]
   estudioPortal EstudioPortalB2B?
+  entregaPortal ConfigEntregaPortalB2B?
   versoesEstudioPortal VersaoEstudioPortalB2B[]
 
   orcamentosAtacado OrcamentoAtacado[]
@@ -2355,4 +2356,13 @@ model SolicitacaoPedidoPortal {
  @@id([empresaId,compradorId,chave])
  @@unique([empresaId,pedidoId])
  @@index([empresaId,compradorId,criadoEm])
+}
+
+model ConfigEntregaPortalB2B {
+ empresaId Int @id
+ empresa Empresa @relation(fields:[empresaId],references:[id],onDelete:Cascade)
+ revisao Int @default(1)
+ configuracao Json
+ atualizadoEm DateTime @updatedAt
+ atualizadoPor String
 }

@@ -1,0 +1,70 @@
+import {BadRequestException,ConflictException,ForbiddenException,Injectable,UnauthorizedException} from '@nestjs/common';
+import {Prisma} from '@prisma/client';
+import {z} from 'zod';
+import {PrismaService} from '../core/prisma/prisma.service';
+import {ComercialService} from './comercial.service';
+import {revisao} from './comercial.dto';
+import {exigirSessaoPortalTx} from './portal-b2b-sessao-tx';
+import {testeExpirado} from '../core/auth/teste-acesso';
+type Tx=Prisma.TransactionClient;
+type Contexto=Readonly<{empresaId:number;compradorId:string;perfilId:string}>;
+const centavos=z.number().int().min(0).max(100000000);
+const cep=z.string().regex(/^\d{8}$/);
+const hora=z.string().regex(/^(?:[01]\d|2[0-3]):[0-5]\d$/);
+const periodo=z.object({dia:z.number().int().min(0).max(6),inicio:hora,fim:hora}).strict().refine(v=>v.inicio<v.fim);
+const horarios=z.array(periodo).max(21).refine(v=>!v.some((a,i)=>v.some((b,j)=>j>i&&a.dia===b.dia&&a.inicio<b.fim&&b.inicio<a.fim)));
+const regiao=z.object({id:z.string().uuid(),nome:z.string().trim().min(2).max(100),cepInicio:cep,cepFim:cep,freteCentavos:centavos,gratisAPartirCentavos:centavos.nullable(),pedidoMinimoCentavos:centavos}).strict().refine(r=>r.cepInicio<=r.cepFim);
+const config=z.object({
+ entregaAtiva:z.boolean(),retiradaAtiva:z.boolean(),
+ enderecoRetirada:z.string().trim().max(500),instrucoes:z.string().trim().max(500),
+ horariosEntrega:horarios,horariosRetirada:horarios,
+ regioes:z.array(regiao).max(50),
+}).strict().superRefine((v,ctx)=>{
+ if(v.entregaAtiva&&(!v.regioes.length||!v.horariosEntrega.length))ctx.addIssue({code:'custom',path:['regioes'],message:'Entrega exige região e horário.'});
+ if(v.retiradaAtiva&&(v.enderecoRetirada.length<5||!v.horariosRetirada.length))ctx.addIssue({code:'custom',path:['enderecoRetirada'],message:'Retirada exige endereço e horário.'});
+ if(new Set(v.regioes.map(r=>r.id)).size!==v.regioes.length||v.regioes.some((a,i)=>v.regioes.some((b,j)=>j>i&&a.cepInicio<=b.cepFim&&b.cepInicio<=a.cepFim)))ctx.addIssue({code:'custom',path:['regioes'],message:'Faixas de CEP não podem se sobrepor.'});
+});
+const editar=z.object({revisao,configuracao:config}).strict();
+type Config=z.output<typeof config>;
+const padrao=():Config=>({entregaAtiva:false,retiradaAtiva:false,enderecoRetirada:'',instrucoes:'',horariosEntrega:[],horariosRetirada:[],regioes:[]});
+function validar<T>(s:z.ZodType<T>,v:unknown):T{const r=s.safeParse(v);if(!r.success)throw new BadRequestException('Confira as regiões, faixas de CEP, valores e horários.');return r.data;}
+function ler(v:unknown):Config{return v==null?padrao():validar(config,v);}
+@Injectable()
+export class PortalB2BEntregaService{
+ constructor(private readonly db:PrismaService,private readonly comercial:ComercialService){}
+ private async gestor(tx:Tx,e:number,ator:string){
+  const u=await tx.usuario.findFirst({where:{id:ator,ativo:true,primeiroAcesso:false,funcionario:{empresaId:e,ativo:true,cargo:{in:['PROPRIETARIO','ADMINISTRADOR','GERENTE']}}},select:{id:true}});
+  if(!u)throw new ForbiddenException('Configuração restrita aos gestores.');
+ }
+ private async consultarTx(tx:Tx,e:number){
+  const r=await tx.configEntregaPortalB2B.findUnique({where:{empresaId:e}});
+  return {revisao:r?.revisao??0,configuracao:ler(r?.configuracao),atualizadoEm:r?.atualizadoEm??null};
+ }
+ async consultar(e:number,ator:string){
+  return this.db.$transaction(async tx=>{await this.gestor(tx,e,ator);return this.consultarTx(tx,e);},{isolationLevel:Prisma.TransactionIsolationLevel.RepeatableRead});
+ }
+ async salvar(e:number,ator:string,body:unknown){
+  const d=validar(editar,body);
+  return this.comercial.serial(async tx=>{
+   await this.gestor(tx,e,ator);
+   const atual=await this.consultarTx(tx,e);
+   if(atual.revisao!==d.revisao)throw new ConflictException('Configuração alterada. Atualize a consulta.');
+   const dados={configuracao:JSON.parse(JSON.stringify(d.configuracao)) as Prisma.InputJsonValue,atualizadoPor:ator};
+   const r=atual.revisao?await tx.configEntregaPortalB2B.update({where:{empresaId:e},data:{...dados,revisao:{increment:1}}}):await tx.configEntregaPortalB2B.create({data:{empresaId:e,...dados}});
+   await this.comercial.audit(tx,e,ator,'ConfigEntregaPortalB2B',String(e),'CONFIGURAR_ENTREGA_PORTAL',{revisao:r.revisao,entregaAtiva:d.configuracao.entregaAtiva,retiradaAtiva:d.configuracao.retiradaAtiva});
+   return {revisao:r.revisao,configuracao:ler(r.configuracao),atualizadoEm:r.atualizadoEm};
+  });
+ }
+ // Informational terms only, never an authoritative freight charge or delivery booking.
+ async consultarComprador(c:Contexto,token:string,cepConsulta?:string){
+  const busca=cepConsulta===undefined?undefined:validar(cep,cepConsulta);
+  return this.db.$transaction(async tx=>{
+   await exigirSessaoPortalTx(tx,c,token);
+   const conta=await tx.compradorPortalB2B.findFirst({where:{empresaId:c.empresaId,id:c.compradorId,perfilId:c.perfilId,situacao:'ATIVO',emailConfirmadoEm:{not:null},senhaHash:{not:null},perfil:{empresaId:c.empresaId,ativo:true,cliente:{empresaId:c.empresaId,ativo:true}}},select:{empresa:{select:{status:true,testeAte:true,inadimplente:true,liberacaoFinanceiraAte:true}}}});
+   if(!conta||!['ATIVA','EM_TESTE'].includes(conta.empresa.status)||testeExpirado(conta.empresa)||conta.empresa.inadimplente&&(!conta.empresa.liberacaoFinanceiraAte||conta.empresa.liberacaoFinanceiraAte.getTime()<=Date.now()))throw new UnauthorizedException('Acesso indisponível.');
+   const {configuracao:d,revisao}=await this.consultarTx(tx,c.empresaId);
+   const r=d.entregaAtiva&&busca?d.regioes.find(x=>x.cepInicio<=busca&&busca<=x.cepFim):undefined;
+   return {revisao,entregaAtiva:d.entregaAtiva,retiradaAtiva:d.retiradaAtiva,enderecoRetirada:d.retiradaAtiva?d.enderecoRetirada:null,horariosEntrega:d.entregaAtiva?d.horariosEntrega:[],horariosRetirada:d.retiradaAtiva?d.horariosRetirada:[],instrucoes:d.instrucoes,regiao:r?{nome:r.nome,freteCentavos:r.freteCentavos,gratisAPartirCentavos:r.gratisAPartirCentavos,pedidoMinimoCentavos:r.pedidoMinimoCentavos}:null,cepConsultado:busca??null,aviso:'Condições informativas. Frete, retirada e horário dependem da confirmação da distribuidora. Não altera o total do pedido.'};
+  },{isolationLevel:Prisma.TransactionIsolationLevel.RepeatableRead});
+ }
+}

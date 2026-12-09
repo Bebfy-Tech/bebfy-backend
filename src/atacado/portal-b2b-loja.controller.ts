@@ -4,6 +4,7 @@ import {z} from 'zod';
 import {PortalB2BAcessoService} from './portal-b2b-acesso.service';
 import {PortalB2BContasService} from './portal-b2b-contas.service';
 import {PortalB2BEmailService} from './portal-b2b-email.service';
+import {PortalB2BEntregaService} from './portal-b2b-entrega.service';
 import {PortalB2BCompradorGuard} from './portal-b2b-comprador.guard';
 import {PortalB2BLeituraService} from './portal-b2b-leitura.service';
 import {PortalB2BEstudioService} from './portal-b2b-estudio.service';
@@ -17,7 +18,7 @@ const lim=z.coerce.number().int().min(1).max(50);
 type ReqPortal={empresa?:{id:number};headers:{authorization?:string};compradorPortal:Readonly<{empresaId:number;compradorId:string;perfilId:string}>};
 @Controller('atacado/portal-b2b/loja')
 export class PortalB2BLojaController{
- constructor(private readonly acesso:PortalB2BAcessoService,private readonly contas:PortalB2BContasService,private readonly leitura:PortalB2BLeituraService,private readonly estudio:PortalB2BEstudioService,private readonly perfil:PortalB2BPerfilService,private readonly carrinho:PortalB2BCarrinhoService,private readonly financeiro:PortalB2BFinanceiroService,private readonly email:PortalB2BEmailService){}
+ constructor(private readonly acesso:PortalB2BAcessoService,private readonly contas:PortalB2BContasService,private readonly leitura:PortalB2BLeituraService,private readonly estudio:PortalB2BEstudioService,private readonly perfil:PortalB2BPerfilService,private readonly carrinho:PortalB2BCarrinhoService,private readonly financeiro:PortalB2BFinanceiroService,private readonly email:PortalB2BEmailService,private readonly entrega:PortalB2BEntregaService){}
  // Module remains unavailable. Rate limits also apply before the effective module check.
  private async empresa(req:ReqPortal){const e=req.empresa?.id??0;await this.acesso.exigirEmpresa(e);return e;}
  @Post('cadastro')
@@ -72,6 +73,10 @@ export class PortalB2BLojaController{
  @UseGuards(PortalB2BCompradorGuard)
  @Header('Cache-Control','private, no-store')
  sair(@Req() req:ReqPortal){return this.contas.sair(req.compradorPortal.empresaId,req.headers.authorization!.slice(7));}
+ @Get('entrega')
+ @UseGuards(PortalB2BCompradorGuard)
+ @Header('Cache-Control','private, no-store')
+ consultarEntrega(@Req() req:ReqPortal,@Query('cep') cep?:string){return this.entrega.consultarComprador(req.compradorPortal,this.token(req),cep);}
  @Get('visual')
  @UseGuards(PortalB2BCompradorGuard)
  @Header('Cache-Control','private, no-store')
