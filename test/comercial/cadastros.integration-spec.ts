@@ -398,7 +398,7 @@ describe('Comercial atacado: API real e isolamento',()=>{
   for(const modulo of ['TABELA_PRECO_VOLUME','PEDIDOS_ATACADO','MULTI_DEPOSITOS','CREDITO_B2B'] as const)await db.empresaModulo.create({data:{empresaId:a.e.id,modulo,ativo:true}});
   const gestor=await db.usuario.findUniqueOrThrow({where:{funcionarioId:a.funcionario.id}});
   const tabela=await db.tabelaPrecoAtacado.create({data:{empresaId:a.e.id,nome:'Tabela finalização QA'}});
-  const cliente=await db.cliente.create({data:{empresaId:a.e.id,nome:'Cliente finalização QA',modalidadeCredito:'LIMITADO',limiteCredito:0}});
+  const cliente=await db.cliente.create({data:{empresaId:a.e.id,nome:'Cliente finalização QA',modalidadeCredito:'BLOQUEADO',limiteCredito:0}});
   const perfil=await db.perfilClienteB2B.create({data:{empresaId:a.e.id,clienteId:cliente.id,tabelaId:tabela.id,pedidoMinimo:10,prazoDias:30}});
   const e=await db.enderecoClienteB2B.create({data:{empresaId:a.e.id,perfilId:perfil.id,nome:'Matriz',endereco:'Rua QA, 100'}});
   const s=await contas.solicitar(a.e.id,{nome:'Comprador QA',email:'checkout@example.invalid'});
@@ -438,6 +438,26 @@ describe('Comercial atacado: API real e isolamento',()=>{
   await db.produto.update({where:{id:p.id},data:{portalPublicado:false}});
   expect((await request(app.getHttpServer()).post('/atacado/pedidos/'+criado.id+'/aprovar').set(a.h).send({revisao:0,depositoId:'principal-'+a.e.id,horas:24})).status).toBe(409);
   expect((await db.pedidoAtacado.findUniqueOrThrow({where:{id:criado.id}})).status).toBe('RASCUNHO');
+  const meus=await svc.listarPedidos(c);expect(meus.total).toBe(1);expect(meus.itens[0]).toMatchObject({id:criado.id,podeCancelar:true});
+  const detalhe=await svc.detalhe(c,criado.id);expect(detalhe.itens[0]).toMatchObject({produtoId:p.id,quantidade:3,total:'18'});expect(detalhe.enderecoEntrega).toBe('Rua QA, 100');expect(detalhe).not.toHaveProperty('condicoes');expect(detalhe.itens[0]).not.toHaveProperty('snapshot');
+  const outro=await contas.solicitar(a.e.id,{nome:'Outro comprador QA',email:'checkout-vizinho@example.invalid'});
+  await contas.confirmarEmail(a.e.id,outro.tokenEntrega,senha);
+  const outraConta=await contas.aprovar(a.e.id,gestor.id,outro.conta.id,perfil.id,1);
+  const vizinho={...c,compradorId:outraConta.id};
+  expect((await svc.listarPedidos(vizinho)).total).toBe(0);
+  await expect(svc.detalhe(vizinho,criado.id)).rejects.toMatchObject({status:404});
+  await expect(svc.cancelarPedido(vizinho,criado.id,{revisao:0,motivo:'Cancelar QA'})).rejects.toMatchObject({status:404});
+  await expect(svc.revisarRecompra(vizinho,criado.id)).rejects.toMatchObject({status:404});
+  await expect(svc.listarPedidos({...c,empresaId:b.e.id})).rejects.toMatchObject({status:401});
+  const oculto=await svc.revisarRecompra(c,criado.id);expect(oculto.total).toBeNull();expect(oculto.itens[0].situacao).toBe('INDISPONIVEL');
+  await db.produto.update({where:{id:p.id},data:{portalPublicado:true}});
+  await db.faixaPrecoAtacado.updateMany({where:{empresaId:a.e.id,tabelaId:tabela.id,produtoId:p.id},data:{precoUnitario:7}});
+  const recompra=await svc.revisarRecompra(c,criado.id);expect(recompra.total).toBe('21');expect(recompra.carrinhoPossuiItens).toBe(false);
+  expect((await svc.consultar(c)).itens).toEqual([]);
+  await expect(svc.cancelarPedido(c,criado.id,{revisao:1,motivo:'Revisão antiga'})).rejects.toMatchObject({status:409});
+  expect(await svc.cancelarPedido(c,criado.id,{revisao:0,motivo:'Compra não necessária'})).toMatchObject({status:'CANCELADO',revisao:1});
+  expect((await svc.detalhe(c,criado.id)).podeCancelar).toBe(false);
+  await expect(svc.cancelarPedido(c,criado.id,{revisao:1,motivo:'Repetição QA'})).rejects.toMatchObject({status:409});
  });
  it('homologa orçamento, endereço, crédito, reserva concorrente, cancelamento e expiração',async()=>{
   const a=await tenant(),b=await tenant(),server=app.getHttpServer();

@@ -14,6 +14,11 @@ type Contexto=Readonly<{empresaId:number;compradorId:string;perfilId:string}>;
 const item=z.object({produtoId:z.number().int().min(1).max(2147483647),embalagemId:z.string().trim().min(1).max(80).nullable(),quantidade:z.number().int().min(1).max(1000000)}).strict();
 const itens=z.array(item).max(100).refine(v=>new Set(v.map(i=>i.produtoId)).size===v.length);
 const salvarDto=z.object({revisao:z.number().int().min(0).max(2147483646),itens}).strict();
+const cancelarDto=z.object({revisao:z.number().int().min(0).max(2147483646),motivo:z.string().trim().min(3).max(500)}).strict();
+const snapshotItem=item.extend({produtoNome:z.string(),embalagemNome:z.string(),unidades:z.number().int().positive(),precoUnitario:z.string(),total:z.string()}).strip();
+const snapshotCondicoes=z.object({enderecoNome:z.string().nullable(),enderecoEntrega:z.string().nullable(),pagamento:z.enum(['AVISTA','PRAZO']),prazoDias:z.number().int().nonnegative()}).strip();
+const resumoPedido={id:true,status:true,faseOperacional:true,revisao:true,total:true,criadoEm:true,atualizadoEm:true,expedidoEm:true} as const;
+const detalhePedido={...resumoPedido,condicoes:true,orcamento:{select:{observacao:true,validadeAte:true}},itens:{select:{produtoId:true,unidades:true,total:true,snapshot:true},orderBy:{produtoId:'asc' as const}}} as const;
 const finalizarDto=z.object({revisao:z.number().int().min(1).max(2147483646),enderecoId:z.string().trim().min(1).max(80),pagamento:z.enum(['AVISTA','PRAZO']),observacao:z.string().trim().max(1000).nullable()}).strict();
 const enviarDto=finalizarDto.extend({chave:z.string().uuid(),confirmacao:z.string().regex(/^[a-f0-9]{64}$/)}).strict();
 type Finalizar={revisao:number;enderecoId:string;pagamento:'AVISTA'|'PRAZO';observacao:string|null};
@@ -28,11 +33,15 @@ function validarItens(dados:unknown):Linha[]{
 @Injectable()
 export class PortalB2BCarrinhoService{
  constructor(private readonly db:PrismaService,private readonly comercial:ComercialService,private readonly pedidos:PedidosService){}
- private async perfil(tx:Tx,c:Contexto){
+ private async conta(tx:Tx,c:Contexto){
   const conta=await tx.compradorPortalB2B.findFirst({where:{empresaId:c.empresaId,id:c.compradorId,perfilId:c.perfilId,situacao:'ATIVO',emailConfirmadoEm:{not:null},senhaHash:{not:null},perfil:{empresaId:c.empresaId,ativo:true,cliente:{empresaId:c.empresaId,ativo:true}}},select:{empresa:{select:{status:true,testeAte:true,inadimplente:true,liberacaoFinanceiraAte:true}},perfil:{select:{id:true,tabelaId:true,pedidoMinimo:true,revisao:true}}}});
   if(!conta?.perfil||!['ATIVA','EM_TESTE'].includes(conta.empresa.status)||testeExpirado(conta.empresa)||conta.empresa.inadimplente&&(!conta.empresa.liberacaoFinanceiraAte||conta.empresa.liberacaoFinanceiraAte.getTime()<=Date.now()))throw new UnauthorizedException('Acesso indisponível.');
-  if(!conta.perfil.tabelaId)throw new ForbiddenException('Condições comerciais indisponíveis.');
-  return {...conta.perfil,tabelaId:conta.perfil.tabelaId};
+  return conta.perfil;
+ }
+ private async perfil(tx:Tx,c:Contexto){
+  const perfil=await this.conta(tx,c);
+  if(!perfil.tabelaId)throw new ForbiddenException('Condições comerciais indisponíveis.');
+  return {...perfil,tabelaId:perfil.tabelaId};
  }
  private async cotar(tx:Tx,c:Contexto,perfil:Awaited<ReturnType<PortalB2BCarrinhoService['perfil']>>,linhas:Linha[]){
   const tabela=await tx.tabelaPrecoAtacado.findFirst({where:{empresaId:c.empresaId,id:perfil.tabelaId},select:{id:true,ativo:true,vigenciaInicio:true,vigenciaFim:true,revisao:true}});
@@ -104,6 +113,64 @@ export class PortalB2BCarrinhoService{
    if(r.count!==1)throw new ConflictException('Carrinho alterado. Atualize a consulta.');
    return {id:pedido.id,status:pedido.status,total:pedido.total.toString(),criadoEm:pedido.criadoEm,repetido:false};
   });
+ }
+ private pedidosProprios(c:Contexto):Prisma.PedidoAtacadoWhereInput{
+  return {empresaId:c.empresaId,perfilId:c.perfilId,solicitacaoPortal:{empresaId:c.empresaId,compradorId:c.compradorId}};
+ }
+ private async pedidoProprio(tx:Tx,c:Contexto,id:string){
+  const p=await tx.pedidoAtacado.findFirst({where:{...this.pedidosProprios(c),id},select:detalhePedido});
+  if(!p)throw new NotFoundException('Pedido não encontrado.');
+  return p;
+ }
+ async listarPedidos(c:Contexto,pagina=1,limite=20){
+  if(!Number.isSafeInteger(pagina)||pagina<1||pagina>100000||!Number.isSafeInteger(limite)||limite<1||limite>50)throw new BadRequestException('Paginação inválida.');
+  return this.db.$transaction(async tx=>{
+   await this.conta(tx,c);
+   const where=this.pedidosProprios(c);
+   const [total,itens]=await Promise.all([tx.pedidoAtacado.count({where}),tx.pedidoAtacado.findMany({where,skip:(pagina-1)*limite,take:limite,orderBy:[{criadoEm:'desc'},{id:'desc'}],select:resumoPedido})]);
+   return {total,pagina,limite,itens:itens.map(p=>({...p,total:p.total.toString(),podeCancelar:p.status==='RASCUNHO'&&p.faseOperacional==='AGUARDANDO'}))};
+  },{isolationLevel:Prisma.TransactionIsolationLevel.RepeatableRead});
+ }
+ async detalhe(c:Contexto,id:string){
+  return this.db.$transaction(async tx=>{
+   await this.conta(tx,c);
+   const {condicoes,itens,orcamento,...p}=await this.pedidoProprio(tx,c,id);
+   const cond=snapshotCondicoes.safeParse(condicoes);
+   if(!cond.success)throw new ConflictException('Detalhes do pedido indisponíveis.');
+   const linhas=itens.map(i=>{
+    const snap=snapshotItem.safeParse(i.snapshot);
+    if(!snap.success)throw new ConflictException('Detalhes do item indisponíveis.');
+    const s=snap.data;
+    return {produtoId:i.produtoId,nome:s.produtoNome,embalagemId:s.embalagemId??null,embalagemNome:s.embalagemNome,quantidade:s.quantidade,unidades:i.unidades,precoUnitario:s.precoUnitario,total:i.total.toString()};
+   });
+   return {...p,total:p.total.toString(),...cond.data,observacao:orcamento.observacao,validadeAte:orcamento.validadeAte,itens:linhas,podeCancelar:p.status==='RASCUNHO'&&p.faseOperacional==='AGUARDANDO'};
+  },{isolationLevel:Prisma.TransactionIsolationLevel.RepeatableRead});
+ }
+ async cancelarPedido(c:Contexto,id:string,body:unknown){
+  const v=cancelarDto.safeParse(body);if(!v.success)throw new BadRequestException('Cancelamento inválido.');
+  return this.comercial.serial(async tx=>{
+   await this.conta(tx,c);
+   const p=await this.pedidoProprio(tx,c,id);
+   if(p.status!=='RASCUNHO'||p.faseOperacional!=='AGUARDANDO'||p.revisao!==v.data.revisao)throw new ConflictException('Pedido já processado ou alterado. Entre em contato com a distribuidora.');
+   const r=await tx.pedidoAtacado.updateMany({where:{...this.pedidosProprios(c),id,status:'RASCUNHO',faseOperacional:'AGUARDANDO',revisao:v.data.revisao},data:{status:'CANCELADO',revisao:{increment:1}}});
+   if(r.count!==1)throw new ConflictException('Pedido alterado.');
+   await tx.logAuditoria.create({data:{empresaId:c.empresaId,entidade:'PedidoAtacado',entidadeId:id,acao:'CANCELAR_PEDIDO_PORTAL',detalhes:JSON.stringify({compradorId:c.compradorId,motivo:v.data.motivo,revisao:p.revisao+1})}});
+   return {id,status:'CANCELADO',revisao:p.revisao+1};
+  });
+ }
+ async revisarRecompra(c:Contexto,id:string){
+  return this.db.$transaction(async tx=>{
+   const perfil=await this.perfil(tx,c);
+   const p=await this.pedidoProprio(tx,c,id);
+   const linhas=validarItens(p.itens.map(i=>{
+    const s=snapshotItem.safeParse(i.snapshot);
+    if(!s.success)throw new ConflictException('Item anterior indisponível.');
+    return {produtoId:i.produtoId,embalagemId:s.data.embalagemId??null,quantidade:s.data.quantidade};
+   }));
+   const row=await tx.carrinhoCompradorPortal.findUnique({where:{empresaId_compradorId:{empresaId:c.empresaId,compradorId:c.compradorId}},select:{revisao:true,itens:true}});
+   const cotacao=await this.cotar(tx,c,perfil,linhas);
+   return {...cotacao,revisaoCarrinho:row?.revisao??0,carrinhoPossuiItens:validarItens(row?.itens??[]).length>0,aviso:'Revise os preços e itens atuais antes de adicioná-los ao carrinho.'};
+  },{isolationLevel:Prisma.TransactionIsolationLevel.RepeatableRead,timeout:20000});
  }
  async consultar(c:Contexto){
   return this.db.$transaction(async tx=>{

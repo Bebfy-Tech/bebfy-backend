@@ -95,7 +95,7 @@ export class PortalB2BLeituraService{
   this.pagina(pagina,limite);
   return this.db.$transaction(async tx=>{
    await this.perfil(tx,c);
-   const where={empresaId:c.empresaId,perfilId:c.perfilId};
+   const where={empresaId:c.empresaId,perfilId:c.perfilId,solicitacaoPortal:{is:null}};
    const [total,itens]=await Promise.all([tx.pedidoAtacado.count({where}),tx.pedidoAtacado.findMany({where,skip:(pagina-1)*limite,take:limite,orderBy:[{criadoEm:'desc'},{id:'desc'}],select:pedidoSelect})]);
    return {total,pagina,limite,itens};
   },{isolationLevel:Prisma.TransactionIsolationLevel.RepeatableRead});
@@ -103,7 +103,7 @@ export class PortalB2BLeituraService{
  async pedido(c:CompradorContexto,id:string){
   return this.db.$transaction(async tx=>{
    await this.perfil(tx,c);
-   const p=await tx.pedidoAtacado.findFirst({where:{empresaId:c.empresaId,perfilId:c.perfilId,id},select:pedidoSelect});
+   const p=await tx.pedidoAtacado.findFirst({where:{empresaId:c.empresaId,perfilId:c.perfilId,id,solicitacaoPortal:{is:null}},select:pedidoSelect});
    if(!p)throw new NotFoundException('Pedido não encontrado.');
    return p;
   },{isolationLevel:Prisma.TransactionIsolationLevel.RepeatableRead});
