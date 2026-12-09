@@ -1,3 +1,4 @@
+import {PortalB2BCuponsService} from './portal-b2b-cupons.service';
 import {PortalB2BCombosService} from './portal-b2b-combos.service';
 import {PortalB2BPromocoesService} from './portal-b2b-promocoes.service';
 import {Module} from '@nestjs/common';
@@ -32,5 +33,5 @@ import {DevolucaoAtacadoService} from './devolucao-atacado.service';
 import {DevolucaoAtacadoController} from './devolucao-atacado.controller';
 import {AcertoCargaAtacadoService} from './acerto-carga.service';
 import {AcertoCargaAtacadoController} from './acerto-carga.controller';
-@Module({imports:[PrismaModule],controllers:[ComercialController,PortalB2BAdminController,PortalB2BLojaController,PedidosController,OperacaoAtacadoController,FrotaAtacadoController,CargaAtacadoController,EntregaAtacadoController,DevolucaoAtacadoController,AcertoCargaAtacadoController],providers:[ComercialService,PortalB2BCombosService,PortalB2BPromocoesService,PortalB2BLeituraService,PortalB2BContasService,PortalB2BEmailService,PortalB2BEntregaService,PortalB2BPerfilService,PortalB2BVitrineService,PortalB2BEstudioService,PortalB2BCarrinhoService,PortalB2BFinanceiroService,PortalB2BAcessoService,PortalB2BCompradorGuard,PedidosService,ReservasExpiracaoService,OperacaoAtacadoService,FrotaAtacadoService,CargaAtacadoService,EntregaAtacadoService,DevolucaoAtacadoService,AcertoCargaAtacadoService],exports:[ComercialService]})
+@Module({imports:[PrismaModule],controllers:[ComercialController,PortalB2BAdminController,PortalB2BLojaController,PedidosController,OperacaoAtacadoController,FrotaAtacadoController,CargaAtacadoController,EntregaAtacadoController,DevolucaoAtacadoController,AcertoCargaAtacadoController],providers:[ComercialService,PortalB2BCuponsService,PortalB2BCombosService,PortalB2BPromocoesService,PortalB2BLeituraService,PortalB2BContasService,PortalB2BEmailService,PortalB2BEntregaService,PortalB2BPerfilService,PortalB2BVitrineService,PortalB2BEstudioService,PortalB2BCarrinhoService,PortalB2BFinanceiroService,PortalB2BAcessoService,PortalB2BCompradorGuard,PedidosService,ReservasExpiracaoService,OperacaoAtacadoService,FrotaAtacadoService,CargaAtacadoService,EntregaAtacadoService,DevolucaoAtacadoService,AcertoCargaAtacadoService],exports:[ComercialService]})
 export class ComercialModule {}

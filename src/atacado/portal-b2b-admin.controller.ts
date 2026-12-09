@@ -1,3 +1,4 @@
+import {PortalB2BCuponsService} from './portal-b2b-cupons.service';
 import {PortalB2BCombosService} from './portal-b2b-combos.service';
 import {PortalB2BPromocoesService} from './portal-b2b-promocoes.service';
 import {BadRequestException,Body,Controller,Get,Param,Patch,Query,Req,UseGuards} from '@nestjs/common';
@@ -20,7 +21,13 @@ function validar<T>(schema:z.ZodType<T>,dados:unknown):T{
 @UseGuards(JwtAuthGuard,TenantGuard,ModuloAtivoGuard)
 @ExigirModulo('PORTAL_B2B')
 export class PortalB2BAdminController{
- constructor(private readonly contas:PortalB2BContasService,private readonly acesso:PortalB2BAcessoService,private readonly vitrine:PortalB2BVitrineService,private readonly estudio:PortalB2BEstudioService,private readonly entrega:PortalB2BEntregaService,private readonly promocoes:PortalB2BPromocoesService,private readonly combos:PortalB2BCombosService){}
+ constructor(private readonly contas:PortalB2BContasService,private readonly acesso:PortalB2BAcessoService,private readonly vitrine:PortalB2BVitrineService,private readonly estudio:PortalB2BEstudioService,private readonly entrega:PortalB2BEntregaService,private readonly promocoes:PortalB2BPromocoesService,private readonly combos:PortalB2BCombosService,private readonly cupons:PortalB2BCuponsService){}
+ @Get('cupons')
+ async listarCupons(@CurrentTenant() e:number,@Req() req:any,@Query('pagina') pagina?:string){await this.acesso.exigirEmpresa(e);return this.cupons.listar(e,req.user.id,validar(z.coerce.number().int().min(1).max(100000),pagina??1));}
+ @Patch('cupons')
+ async criarCupom(@CurrentTenant() e:number,@Req() req:any,@Body() body:unknown){await this.acesso.exigirEmpresa(e);return this.cupons.salvar(e,req.user.id,body);}
+ @Patch('cupons/:id')
+ async alterarCupom(@CurrentTenant() e:number,@Req() req:any,@Param('id') cupomId:string,@Body() body:unknown){await this.acesso.exigirEmpresa(e);return this.cupons.salvar(e,req.user.id,body,validar(id,cupomId));}
  @Get('combos')
  async listarCombos(@CurrentTenant() e:number,@Req() req:any,@Query('pagina') pagina?:string){await this.acesso.exigirEmpresa(e);return this.combos.listar(e,req.user.id,validar(z.coerce.number().int().min(1).max(100000),pagina??1));}
  @Patch('combos')

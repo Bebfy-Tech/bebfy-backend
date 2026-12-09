@@ -1751,6 +1751,7 @@ model TabelaPrecoAtacado {
  clientes PerfilClienteB2B[]
  promocoesPortal PromocaoPortalB2B[]
  combosPortal ComboPortalB2B[]
+ cuponsPortal CupomPortalB2B[]
  @@unique([empresaId,id])
  @@unique([empresaId,nome])
  @@index([empresaId,ativo])
@@ -2434,4 +2435,25 @@ model ItemComboPortalB2B {
  produto Produto @relation(fields:[empresaId,produtoId],references:[empresaId,id],onDelete:Restrict,map:"ItemComboPortalB2B_produto_fk")
  @@id([empresaId,comboId,produtoId])
  @@index([empresaId,produtoId],map:"ItemComboPortalB2B_produto_idx")
+}
+
+model CupomPortalB2B {
+ id String @id @default(uuid())
+ empresaId Int
+ tabelaId String
+ tabela TabelaPrecoAtacado @relation(fields:[empresaId,tabelaId],references:[empresaId,id],onDelete:Restrict,map:"CupomPortalB2B_tabela_fk")
+ codigo String @db.VarChar(32)
+ nome String @db.VarChar(120)
+ inicio DateTime @db.Date
+ fim DateTime @db.Date
+ descontoBps Int
+ pedidoMinimoCentavos Int @default(0)
+ limiteTotal Int
+ limitePorComprador Int
+ ativo Boolean @default(false)
+ revisao Int @default(0)
+ criadoEm DateTime @default(now())
+ atualizadoEm DateTime @updatedAt
+ @@unique([empresaId,codigo],map:"CupomPortalB2B_codigo_key")
+ @@index([empresaId,tabelaId,ativo,inicio,fim],map:"CupomPortalB2B_vigencia_idx")
 }
