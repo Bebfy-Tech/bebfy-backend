@@ -112,6 +112,11 @@ export class PortalB2BLojaController{
  @Header('Cache-Control','private, no-store')
  @Throttle({strict:{limit:20,ttl:60000}})
  cotarCombo(@Req() req:ReqPortal,@Body() body:unknown){return this.carrinho.cotarCombo(req.compradorPortal,body,this.token(req));}
+ @Patch('carrinho/combo')
+ @UseGuards(PortalB2BCompradorGuard)
+ @Header('Cache-Control','private, no-store')
+ @Throttle({strict:{limit:20,ttl:60000}})
+ selecionarCombo(@Req() req:ReqPortal,@Body() body:unknown){return this.carrinho.selecionarCombo(req.compradorPortal,body,this.token(req));}
  @Get('carrinho')
  @UseGuards(PortalB2BCompradorGuard)
  @Header('Cache-Control','private, no-store')

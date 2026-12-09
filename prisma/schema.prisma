@@ -2346,6 +2346,7 @@ model CarrinhoCompradorPortal {
  comprador CompradorPortalB2B @relation(fields:[empresaId,compradorId],references:[empresaId,id],onDelete:Cascade)
  revisao Int @default(0)
  itens Json
+ combo Json?
  atualizadoEm DateTime @updatedAt
  @@id([empresaId,compradorId])
 }

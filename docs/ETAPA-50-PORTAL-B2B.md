@@ -145,3 +145,6 @@ Combos de 2 a 20 produtos distintos, quantidades em unidades de estoque, descont
 
 ### 50.8d.2a — motor de cotação de combos
 Calcula quantidade de cada componente no servidor, escopo empresa/tabela do comprador, revisão e vigência, publicação, faixa de preço e proteção de margem individual. Sem acúmulo de promoção individual: aplica apenas o desconto do combo. Projeção sem custos, sem reserva ou alteração de carrinho. Rota privada POST combos/cotar, somente prévia. A persistência de seleção, revisão de pedido, aprovação, devolução e UI de compra ainda não estão liberadas. Gate preservado.
+
+### 50.8d.3a — carrinho exclusivo de combo
+Seleção por ID/revisão/quantidade, expansão no servidor, carrinho exclusivo (um tipo de combo por pedido, sem produtos avulsos), limpeza atômica, revisão e aprovação recalculadas por componente com snapshot. Reserva permanece transacional por produto. Recompra anterior volta a preços avulsos; devolução por componente ainda exige teste específico. Gate de produção preservado. CI pendente.
