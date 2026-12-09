@@ -70,24 +70,55 @@ export class PortalB2BLeituraService{
    return p.foto.jpeg;
   },{isolationLevel:Prisma.TransactionIsolationLevel.RepeatableRead});
  }
- async catalogo(c:CompradorContexto,pagina=1,limite=20,q='',categoriaId=''){
+ // Global eligibility query mirrors negociarPreco's positive rounded total,
+ // actual savings and minimum margin, without exposing costs to the client.
+ private async idsOfertas(tx:Tx,e:number,tabelaId:string,dia:Date,termo:string,categoriaId:string,pagina:number,limite:number){
+  const elegiveis=Prisma.sql`
+   FROM "Produto" p
+   JOIN "TabelaPrecoAtacado" t ON t."empresaId"=p."empresaId" AND t.id=${tabelaId}
+   JOIN "PromocaoPortalB2B" pr ON pr."empresaId"=p."empresaId" AND pr."produtoId"=p.id AND pr."tabelaId"=t.id
+   WHERE p."empresaId"=${e} AND p.ativo AND p."portalPublicado" AND p.ncm=p."portalNcmRevisado"
+    AND pr.ativo AND pr.inicio<=${dia}::date AND pr.fim>=${dia}::date
+    AND pr."descontoBps" BETWEEN 1 AND 9900 AND pr."descontoBps"::numeric/100<=t."descontoMaximo"
+    AND NOT EXISTS (SELECT 1 FROM "PromocaoPortalB2B" x WHERE x."empresaId"=p."empresaId" AND x."produtoId"=p.id AND x."tabelaId"=t.id AND x.ativo AND x.inicio<=${dia}::date AND x.fim>=${dia}::date AND x.id<>pr.id)
+    AND EXISTS (SELECT 1 FROM "FaixaPrecoAtacado" f WHERE f."empresaId"=p."empresaId" AND f."produtoId"=p.id AND f."tabelaId"=t.id AND f."minimoUnidades"=1)
+    AND EXISTS (
+      SELECT 1 FROM "FaixaPrecoAtacado" f
+      CROSS JOIN LATERAL (SELECT f."precoUnitario"*f."minimoUnidades" AS bruto) br
+      CROSS JOIN LATERAL (SELECT round(br.bruto*(1-pr."descontoBps"::numeric/10000),2) AS liquido) vl
+      WHERE f."empresaId"=p."empresaId" AND f."produtoId"=p.id AND f."tabelaId"=t.id
+       AND f."minimoUnidades" BETWEEN 1 AND 1000000000 AND f."precoUnitario">0 AND p."precoCusto">=0
+       AND vl.liquido>0 AND vl.liquido<br.bruto
+       AND (t."margemMinima" IS NULL OR (p."precoCusto">0 AND (vl.liquido-p."precoCusto"*f."minimoUnidades")*100>=t."margemMinima"*vl.liquido))
+    )
+    ${categoriaId?Prisma.sql`AND p."categoriaId"=${categoriaId} AND EXISTS (SELECT 1 FROM "Categoria" c WHERE c.id=p."categoriaId" AND c."empresaId"=p."empresaId")`:Prisma.empty}
+    ${termo?Prisma.sql`AND (p.nome ILIKE ${'%'+termo+'%'} OR p.marca ILIKE ${'%'+termo+'%'} OR p."codigoBarras" ILIKE ${'%'+termo+'%'})`:Prisma.empty}`;
+  const [contagem,ids]=await Promise.all([
+   tx.$queryRaw<{total:bigint}[]>`SELECT count(*) AS total ${elegiveis}`,
+   tx.$queryRaw<{id:number}[]>`SELECT p.id ${elegiveis} ORDER BY p.nome ASC,p.id ASC LIMIT ${limite} OFFSET ${(pagina-1)*limite}`,
+  ]);
+  return {total:Number(contagem[0].total),ids:ids.map(p=>p.id)};
+ }
+ async catalogo(c:CompradorContexto,pagina=1,limite=20,q='',categoriaId='',somenteOfertas=false){
   this.pagina(pagina,limite);
-  if(typeof q!=='string'||q.length>160||typeof categoriaId!=='string'||categoriaId.length>100)throw new BadRequestException('Filtros inválidos.');
+  if(typeof q!=='string'||q.length>160||typeof categoriaId!=='string'||categoriaId.length>100||typeof somenteOfertas!=='boolean')throw new BadRequestException('Filtros inválidos.');
   return this.db.$transaction(async tx=>{
    const perfil=await this.perfil(tx,c);
    const faixas=await this.faixasAutorizadas(tx,c,perfil.tabelaId);
    const termo=q.trim(),texto={contains:termo,mode:Prisma.QueryMode.insensitive};
    const where:Prisma.ProdutoWhereInput={...this.produtosAutorizados(faixas),...(categoriaId?{categoriaId,categoria:{empresaId:c.empresaId}}:{}),...(termo?{OR:[{nome:texto},{marca:texto},{codigoBarras:texto}]}:{})};
+   const dia=diaComercial();
+   const ofertas=somenteOfertas?await this.idsOfertas(tx,c.empresaId,faixas.tabelaId,dia,termo,categoriaId,pagina,limite):null;
    const [total,itens]=await Promise.all([
-    tx.produto.count({where}),
-    tx.produto.findMany({where,skip:(pagina-1)*limite,take:limite,orderBy:[{nome:'asc'},{id:'asc'}],select:{
+    ofertas?Promise.resolve(ofertas.total):tx.produto.count({where}),
+    tx.produto.findMany({where:ofertas?{...this.produtosAutorizados(faixas),id:{in:ofertas.ids}}:where,skip:ofertas?0:(pagina-1)*limite,take:limite,orderBy:[{nome:'asc'},{id:'asc'}],select:{
      id:true,nome:true,marca:true,ml:true,unidadeMedida:true,codigoBarras:true,portalDescricao:true,portalDestaque:true,precoCusto:true,
      categoria:{select:{id:true,nome:true,empresaId:true}},foto:{select:{produtoId:true}},
      embalagens:{where:{empresaId:c.empresaId,ativo:true},select:{id:true,nome:true,fatorConversao:true},orderBy:[{fatorConversao:'asc'},{id:'asc'}]},
      faixasPreco:{where:faixas,select:{minimoUnidades:true,precoUnitario:true},orderBy:{minimoUnidades:'asc'}}
     }})
    ]);
-   const dia=diaComercial(),ids=itens.map(p=>p.id);
+   const ids=itens.map(p=>p.id);
    const [saldo,politica,promocoes]=await Promise.all([
     this.disponibilidade(tx,c.empresaId,ids),
     tx.tabelaPrecoAtacado.findFirstOrThrow({where:{empresaId:c.empresaId,id:faixas.tabelaId},select:{descontoMaximo:true,margemMinima:true}}),

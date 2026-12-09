@@ -84,7 +84,7 @@ export class PortalB2BLojaController{
  @Get('catalogo')
  @UseGuards(PortalB2BCompradorGuard)
  @Header('Cache-Control','private, no-store')
- catalogo(@Req() req:ReqPortal,@Query('pagina') pagina?:string,@Query('limite') limite?:string,@Query('q') q?:string,@Query('categoriaId') categoriaId?:string){return this.leitura.catalogo(req.compradorPortal,validar(pag,pagina??1),validar(lim,limite??20),validar(z.string().trim().max(160),q??''),validar(z.string().max(100),categoriaId??''));}
+ catalogo(@Req() req:ReqPortal,@Query('pagina') pagina?:string,@Query('limite') limite?:string,@Query('q') q?:string,@Query('categoriaId') categoriaId?:string,@Query('somenteOfertas') somenteOfertas?:string){return this.leitura.catalogo(req.compradorPortal,validar(pag,pagina??1),validar(lim,limite??20),validar(z.string().trim().max(160),q??''),validar(z.string().max(100),categoriaId??''),validar(z.enum(['true','false']),somenteOfertas??'false')==='true');}
  @Get('categorias')
  @UseGuards(PortalB2BCompradorGuard)
  @Header('Cache-Control','private, no-store')

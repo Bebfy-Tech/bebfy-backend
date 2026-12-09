@@ -136,3 +136,6 @@ Desconto automático por tabela/produto e dia comercial, sem acúmulo com descon
 
 ### 50.8c — ofertas na vitrine
 Catálogo consulta campanhas vigentes em lote por empresa/tabela/página e calcula o total exato da quantidade mínima de cada faixa com negociarPreco, sem enviar custo ou margem ao comprador. Ofertas com política inválida não exibem preço promocional. Corrige tipagem da revalidação da 50.8b. Filtro global de ofertas, combos e cupons ainda não implementados; CI pendente. Gate preservado.
+
+### 50.8c — filtro global de ofertas
+Filtro opcional somenteOfertas=true no catálogo, aplicado no PostgreSQL antes de paginar. Exige campanha vigente única, desconto efetivo e política comercial atendida em ao menos uma faixa, respeitando tenant, tabela, pesquisa e categoria. Estoque continua indicativo; custos não são enviados. Teste de paginação e oferta bloqueada acrescentado. CI pendente.
