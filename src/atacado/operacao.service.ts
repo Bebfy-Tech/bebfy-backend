@@ -26,6 +26,16 @@ function atendimentoOperacional(condicoes:Prisma.JsonValue,gestor:boolean){
 type ItemCarga={id:string;produtoId:number;produtoNome:string;embalagemNome:string;unidades:number;conferidas:number;lotesSugeridos:{loteId:number;numeroLote:string|null;dataVencimento:string|null;quantidade:number}[];semLote:number};
 const chaveConta=(id:string)=>'ATACADO:'+id;
 const assinaturaCarga=(itens:ItemCarga[])=>JSON.stringify(itens.flatMap(i=>[...i.lotesSugeridos.map(l=>JSON.stringify([i.id,i.produtoId,l.loteId,l.numeroLote,l.dataVencimento,l.quantidade])),...(i.semLote?[JSON.stringify([i.id,i.produtoId,null,null,null,i.semLote])]:[])]).sort());
+export const FILTROS_PREPARACAO=['TODOS','AGUARDANDO','SEPARACAO','CONFERENCIA','CONFERIDO','PRONTO','EXPEDIDO','VENCIDOS'] as const;
+export const FILTROS_MODALIDADE=['TODAS','RETIRADA','ENTREGA'] as const;
+type FiltroPreparacao=typeof FILTROS_PREPARACAO[number];
+type FiltroModalidade=typeof FILTROS_MODALIDADE[number];
+function condicaoFase(f:FiltroPreparacao,agora:Date):Prisma.PedidoAtacadoWhereInput{
+ if(f==='TODOS')return {};
+ if(f==='EXPEDIDO')return {status:'EXPEDIDO'};
+ if(f==='VENCIDOS')return {status:'RESERVADO',OR:[{reservaAte:null},{reservaAte:{lte:agora}}]};
+ return {status:'RESERVADO',reservaAte:{gt:agora},faseOperacional:f==='PRONTO'?'CONFERIDO':f,...(f==='PRONTO'?{carregamentoEm:{not:null}}:f==='CONFERIDO'?{carregamentoEm:null}:{})};
+}
 type LinhaCarga={itemId:string;loteId:number|null;quantidade:number};
 type DadosCarga={revisao:number;linhas:LinhaCarga[]};
 type Dados={revisao:number;acao:AcaoOperacional;linhas?:{id:string;quantidade:number}[];motivo?:string};
@@ -45,12 +55,27 @@ export class OperacaoAtacadoService{
   }
   return gestor;
  }
- async fila(e:number,a:string,pagina:number){
-  const gestor=await this.acesso(this.db,e,a);
-  const deps=gestor?undefined:(await this.db.acessoDeposito.findMany({where:{empresaId:e,funcionarioId:a,permissoes:{hasEvery:['CONSULTAR','AJUSTAR']}},select:{depositoId:true}})).map(x=>x.depositoId);
-  const where={empresaId:e,status:{in:['RESERVADO','EXPEDIDO']},...(deps?{depositoId:{in:deps}}:{})};
-  const [total,itens]=await this.db.$transaction([this.db.pedidoAtacado.count({where}),this.db.pedidoAtacado.findMany({where,orderBy:[{status:'desc'},{reservaAte:'asc'},{id:'asc'}],skip:(pagina-1)*30,take:30,select:{id:true,revisao:true,faseOperacional:true,reservaAte:true,depositoId:true,criadoEm:true,condicoes:true,separadorId:true,conferenteId:true,carregamentoEm:true,carregamentoPor:true,expedidoEm:true,expedidoPor:true,retiradaRecebedor:true,itens:{select:{id:true,produtoId:true,unidades:true,separadas:true,conferidas:true,snapshot:true}}}})]);
-  return {total,pagina,limite:30,itens:itens.map(({condicoes,itens,...p})=>({...p,modalidade:modalidadeOperacional(condicoes),clienteNome:(condicoes as {clienteNome?:string}).clienteNome??'',itens:itens.map(({snapshot,...i})=>({...i,produtoNome:(snapshot as {produtoNome?:string}).produtoNome??'',embalagemNome:(snapshot as {embalagemNome?:string}).embalagemNome??''}))}))};
+ async fila(e:number,a:string,pagina:number,fase:FiltroPreparacao='TODOS',modalidade:FiltroModalidade='TODAS'){
+  return this.db.$transaction(async tx=>{
+   const gestor=await this.acesso(tx,e,a);
+   const deps=gestor?undefined:(await tx.acessoDeposito.findMany({where:{empresaId:e,funcionarioId:a,permissoes:{hasEvery:['CONSULTAR','AJUSTAR']}},select:{depositoId:true}})).map(x=>x.depositoId);
+   const retirada:Prisma.PedidoAtacadoWhereInput={condicoes:{path:['entregaPortal','modalidade'],equals:'RETIRADA'}};
+   // Use JSON path for pickup, and include legacy orders without a portal snapshot in delivery.
+   const entrega:Prisma.PedidoAtacadoWhereInput={OR:[{condicoes:{path:['entregaPortal','modalidade'],equals:'ENTREGA'}},{condicoes:{path:['entregaPortal'],equals:Prisma.DbNull}}]};
+   const base:Prisma.PedidoAtacadoWhereInput={empresaId:e,status:{in:['RESERVADO','EXPEDIDO']},...(deps?{depositoId:{in:deps}}:{}),...(modalidade==='RETIRADA'?retirada:modalidade==='ENTREGA'?entrega:{})};
+   const agora=new Date(),where:Prisma.PedidoAtacadoWhereInput={AND:[base,condicaoFase(fase,agora)]};
+   const [total,itens,contagens]=await Promise.all([
+    tx.pedidoAtacado.count({where}),
+    tx.pedidoAtacado.findMany({where,orderBy:[{status:'desc'},{reservaAte:'asc'},{id:'asc'}],skip:(pagina-1)*30,take:30,select:{id:true,revisao:true,faseOperacional:true,reservaAte:true,depositoId:true,criadoEm:true,condicoes:true,separadorId:true,conferenteId:true,carregamentoEm:true,carregamentoPor:true,expedidoEm:true,expedidoPor:true,retiradaRecebedor:true,itens:{select:{id:true,produtoId:true,unidades:true,separadas:true,conferidas:true,snapshot:true}}}}),
+    Promise.all(FILTROS_PREPARACAO.map(async f=>[f,await tx.pedidoAtacado.count({where:{AND:[base,condicaoFase(f,agora)]}})] as const)),
+   ]);
+   return {total,pagina,limite:30,contagens:Object.fromEntries(contagens),itens:itens.map(({condicoes,itens,...p})=>{
+    const cond=condicoes as {clienteNome?:string;entregaPortal?:unknown;agendaRetiradaConfirmada?:string};
+    const snap=snapshotEntregaPortal.safeParse(cond.entregaPortal);
+    const horario=snap.success&&snap.data.modalidade==='RETIRADA'?snap.data.horarioRetiradaSolicitado??null:null;
+    return {...p,modalidade:modalidadeOperacional(condicoes),clienteNome:cond.clienteNome??'',horarioRetiradaSolicitado:horario,vagaConfirmada:!!horario&&cond.agendaRetiradaConfirmada===horario,itens:itens.map(({snapshot,...i})=>({...i,produtoNome:(snapshot as {produtoNome?:string}).produtoNome??'',embalagemNome:(snapshot as {embalagemNome?:string}).embalagemNome??''}))};
+   })};
+  },{isolationLevel:Prisma.TransactionIsolationLevel.RepeatableRead});
  }
  // Read-only proposal: no physical stock, reservation, financial or lot mutation.
  async prepararExpedicao(e:number,a:string,id:string){

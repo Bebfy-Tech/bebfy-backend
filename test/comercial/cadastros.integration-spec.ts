@@ -694,6 +694,12 @@ describe('Comercial atacado: API real e isolamento',()=>{
   const itemId=pedido.itens[0].id,op='/atacado/operacao/'+id;
   await db.acessoDeposito.create({data:{empresaId:a.e.id,depositoId,funcionarioId:a.operador.id,permissoes:['CONSULTAR','AJUSTAR']}});
   const agir=async(acao:string,revisao:number,h=a.h,extra:object={})=>ok(await post(op+'/acao',{acao,revisao,...extra},h));
+  const fila='/atacado/operacao?modalidade=RETIRADA';
+  expect(ok(await get(fila+'&fase=AGUARDANDO'),200)).toMatchObject({total:1,contagens:{AGUARDANDO:1,PRONTO:0},itens:[{id,horarioRetiradaSolicitado,vagaConfirmada:false}]});
+  expect(ok(await get(fila,b.h),200).total).toBe(0);
+  expect(ok(await get(fila,a.op),200).total).toBe(1);
+  expect(ok(await get('/atacado/operacao?modalidade=ENTREGA'),200).total).toBe(0);
+  expect((await get(fila+'&fase=INVALIDA')).status).toBe(400);
   let fase=await agir('INICIAR',pedido.revisao);
   fase=await agir('SEPARAR',fase.revisao,a.h,{linhas:[{id:itemId,quantidade:2}]});
   fase=await agir('ENVIAR_CONFERENCIA',fase.revisao);
@@ -705,7 +711,9 @@ describe('Comercial atacado: API real e isolamento',()=>{
   expect(previa.atendimento).toEqual({endereco:'Rua QA, 1',valores:{subtotalProdutos:'10',frete:'0',total:'10'}});
   expect(ok(await get(op+'/expedicao',a.op),200).atendimento).toEqual({endereco:'Rua QA, 1',valores:null});
   expect(previa.itens[0].semLote).toBe(2);
+  expect(ok(await get(fila+'&fase=CONFERIDO'),200).total).toBe(1);
   fase=ok(await post(op+'/carregamento',{revisao:fase.revisao,linhas:[{itemId,loteId:null,quantidade:2}]},a.op));
+  expect(ok(await get(fila+'&fase=PRONTO'),200)).toMatchObject({total:1,contagens:{PRONTO:1,CONFERIDO:0}});
   const codigoAnterior=(await carrinho.detalhe(ctx,id)).codigoRetirada;
   expect(codigoAnterior).toMatch(/^[A-F0-9]{12}$/);
   await expect(carrinho.autorizarTerceiro({...ctx,empresaId:b.e.id},id,{revisao:fase.revisao,nome:'Terceiro QA'})).rejects.toMatchObject({status:401});
@@ -732,6 +740,8 @@ describe('Comercial atacado: API real e isolamento',()=>{
   expect(listaPronta).not.toHaveProperty('condicoes');expect(listaPronta).not.toHaveProperty('retiradaRecebedor');
   await db.pedidoAtacado.update({where:{id},data:{reservaAte:new Date(Date.now()-1000)}});
   expect((await carrinho.detalhe(ctx,id)).acompanhamentoRetirada).toMatchObject({situacao:'PRAZO_ENCERRADO',prontoEm:null,retirarAte:null});
+  expect(ok(await get(fila+'&fase=PRONTO'),200).total).toBe(0);
+  expect(ok(await get(fila+'&fase=VENCIDOS'),200).total).toBe(1);
   await db.pedidoAtacado.update({where:{id},data:{reservaAte:pedido.reservaAte}});
   const retirada={revisao:fase.revisao,recebedor:'Recebedor QA',confirmacaoPresencial:true,codigo:prontoDetalhe.codigoRetirada};
   expect((await post(op+'/retirada',{...retirada,codigo:codigoAnterior})).status).toBe(409);
@@ -748,6 +758,7 @@ describe('Comercial atacado: API real e isolamento',()=>{
   expect(await titulo()).toBeNull();
   const saidas=await Promise.all([post(op+'/retirada',retirada),post(op+'/retirada',retirada)]);
   expect(saidas.map(r=>r.status).sort(),JSON.stringify(saidas.map(r=>r.body))).toEqual([201,409]);
+  expect(ok(await get(fila+'&fase=EXPEDIDO'),200)).toMatchObject({total:1,contagens:{PRONTO:0,EXPEDIDO:1}});
   expect((await saldo()).quantidade).toBe(8);
   expect((await saldo()).reservada).toBe(0);
   expect(await db.pedidoAtacado.findUniqueOrThrow({where:{id}})).toMatchObject({status:'EXPEDIDO',retiradaRecebedor:'Recebedor QA',expedidoPor:a.funcionario.id});
