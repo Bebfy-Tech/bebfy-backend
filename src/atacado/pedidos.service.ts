@@ -26,7 +26,7 @@ export class PedidosService{
   const validadeAte=dataComercial(d.validadeAte),hoje=diaComercial();
   if(validadeAte<hoje||validadeAte.getTime()>hoje.getTime()+90*86400000)throw new BadRequestException('Validade deve estar entre hoje e 90 dias.');
   if(d.pagamento==='PRAZO'&&(!m.CREDITO_B2B||p.prazoDias<1))throw new BadRequestException('Venda a prazo indisponível.');
-  const calculoCombo=portal&&selecao?await this.comercial.calcularComboPortal(tx,e,p.tabelaId!,selecao,diaPreco,d.itens):null;
+  const calculoCombo=portal&&selecao?await this.comercial.calcularComboPortal(tx,e,p.tabelaId!,selecao,diaPreco,d.itens.map(i=>({produtoId:i.produtoId,embalagemId:i.embalagemId??null,quantidade:i.quantidade}))):null;
   const itens=[] as (Awaited<ReturnType<ComercialService['calcularPortal']>>&{combo?:NonNullable<typeof calculoCombo>['combo']})[];
   if(calculoCombo)itens.push(...calculoCombo.precos);else for(const item of d.itens)itens.push(portal?await this.comercial.calcularPortal(tx,e,{produtoId:item.produtoId,embalagemId:item.embalagemId,quantidade:item.quantidade,tabelaId:p.tabelaId!},diaPreco):await this.comercial.calcular(tx,e,{...item,tabelaId:p.tabelaId!}));
   const total=itens.reduce((v,i)=>v.plus(i.total),new Prisma.Decimal(0));

@@ -669,7 +669,7 @@ describe('Comercial atacado: API real e isolamento',()=>{
   for(const modulo of ['TABELA_PRECO_VOLUME','PEDIDOS_ATACADO','MULTI_DEPOSITOS','CREDITO_B2B'] as const)await db.empresaModulo.create({data:{empresaId:a.e.id,modulo,ativo:true}});
   const gestor=await db.usuario.findUniqueOrThrow({where:{funcionarioId:a.funcionario.id}});
   const tabela=await db.tabelaPrecoAtacado.create({data:{empresaId:a.e.id,nome:'Tabela combo QA',descontoMaximo:20,margemMinima:30}});
-  const cliente=await db.cliente.create({data:{empresaId:a.e.id,nome:'Cliente finalização QA',modalidadeCredito:'BLOQUEADO',limiteCredito:0}});
+  const cliente=await db.cliente.create({data:{empresaId:a.e.id,nome:'Cliente finalização QA',modalidadeCredito:'LIMITADO',limiteCredito:1000}});
   const perfil=await db.perfilClienteB2B.create({data:{empresaId:a.e.id,clienteId:cliente.id,tabelaId:tabela.id,pedidoMinimo:10,prazoDias:30}});
   const e=await db.enderecoClienteB2B.create({data:{empresaId:a.e.id,perfilId:perfil.id,nome:'Matriz',endereco:'Rua QA, 100'}});
   const s=await contas.solicitar(a.e.id,{nome:'Comprador QA',email:'combo-checkout@example.invalid'});
@@ -741,6 +741,54 @@ describe('Comercial atacado: API real e isolamento',()=>{
   expect((await request(app.getHttpServer()).post('/atacado/pedidos/'+pedido2.id+'/aprovar').set(a.h).send({revisao:0,depositoId:'principal-'+a.e.id,horas:24})).status).toBe(409);
   expect((await svc.detalhe(c,criado.id)).total).toBe('36');
   expect((await db.saldoDeposito.findMany({where:{empresaId:a.e.id,produtoId:{in:[p.id,p2.id]}},orderBy:{produtoId:'asc'}})).map(x=>x.reservada)).toEqual([4,2]);
+  // Physical pickup and partial/full returns use the paid line snapshot,
+  // not the current campaign or the current catalogue price.
+  const entrega=app.get(PortalB2BEntregaService),depositoId='principal-'+a.e.id;
+  const cfg=await entrega.consultar(a.e.id,gestor.id);
+  await entrega.salvar(a.e.id,gestor.id,{revisao:cfg.revisao,configuracao:{...cfg.configuracao,depositoRetiradaId:depositoId,retiradaAtiva:true,enderecoRetirada:'Rua QA, 1',horariosRetirada:[{dia:1,inicio:'08:00',fim:'18:00'}]}});
+  const campanha=await combos.salvar(a.e.id,gestor.id,{...dados,nome:'Combo retirada QA'});
+  const atual3=await svc.consultar(c);
+  const terceiro=await svc.selecionarCombo(c,{revisaoCarrinho:atual3.revisao,selecao:{id:campanha.id,revisao:campanha.revisao,quantidade:1}});
+  const final3={revisao:terceiro.revisao,enderecoId:null,modalidade:'RETIRADA',pagamento:'PRAZO',observacao:null};
+  const cot3=await svc.revisarPedido(c,final3);expect(cot3.total).toBe('18');
+  const pedido3=await svc.enviarPedido(c,{...final3,chave:randomUUID(),confirmacao:cot3.confirmacao});
+  const post=(url:string,body:unknown,h=a.h)=>request(app.getHttpServer()).post(url).set(h).send(body);
+  const ok=(r:any,status=201)=>{expect(r.status,JSON.stringify(r.body)).toBe(status);return r.body};
+  vi.stubEnv('BEBFY_HOMOLOGAR_RETIRADA','true');
+  try{ok(await post('/atacado/pedidos/'+pedido3.id+'/aprovar',{revisao:0,depositoId,horas:24}));}finally{vi.unstubAllEnvs()}
+  const pedido=await db.pedidoAtacado.findUniqueOrThrow({where:{id:pedido3.id},include:{itens:true}});
+  await db.acessoDeposito.create({data:{empresaId:a.e.id,depositoId,funcionarioId:a.operador.id,permissoes:['CONSULTAR','AJUSTAR']}});
+  const oper='/atacado/operacao/'+pedido.id;
+  const agir=async(acao:string,revisao:number,h=a.h,extra:object={})=>ok(await post(oper+'/acao',{acao,revisao,...extra},h));
+  const linhas=pedido.itens.map(i=>({id:i.id,quantidade:i.unidades}));
+  let fase=await agir('INICIAR',pedido.revisao);
+  fase=await agir('SEPARAR',fase.revisao,a.h,{linhas});
+  fase=await agir('ENVIAR_CONFERENCIA',fase.revisao);
+  fase=await agir('CONFERIR',fase.revisao,a.op,{linhas});
+  fase=await agir('FINALIZAR_CONFERENCIA',fase.revisao,a.op);
+  fase=ok(await post(oper+'/carregamento',{revisao:fase.revisao,linhas:pedido.itens.map(i=>({itemId:i.id,loteId:null,quantidade:i.unidades}))},a.op));
+  const codigo=(await svc.detalhe(c,pedido.id)).codigoRetirada;
+  ok(await post(oper+'/retirada',{revisao:fase.revisao,recebedor:'Recebedor QA',confirmacaoPresencial:true,codigo}));
+  const titulo=await db.contaReceber.findUniqueOrThrow({where:{chaveLancamento:'ATACADO:'+pedido.id}});
+  expect(Number(titulo.valor)).toBe(18);
+  await combos.salvar(a.e.id,gestor.id,{...dados,nome:'Combo retirada QA',revisao:campanha.revisao,ativo:false},campanha.id);
+  await db.faixaPrecoAtacado.updateMany({where:{empresaId:a.e.id,tabelaId:tabela.id,produtoId:p.id},data:{precoUnitario:7}});
+  const root='/atacado/devolucoes/retiradas',item=pedido.itens.find(i=>i.produtoId===p.id)!,outroItem=pedido.itens.find(i=>i.produtoId===p2.id)!;
+  const devolucao={pedidoId:pedido.id,chaveOperacao:randomUUID(),motivo:'ACORDO_COMERCIAL',observacao:'Retorno de componente QA',linhas:[{itemId:item.id,loteId:null,quantidade:1,destino:'DISPONIVEL'}]};
+  const parcial=ok(await post(root,devolucao));expect(Number(parcial.valor)).toBe(4.5);
+  expect(ok(await post(root,devolucao)).id).toBe(parcial.id);
+  const aplicada=ok(await post(root+'/'+parcial.id+'/aplicar',{revisao:0}));
+  expect(Number(aplicada.financeiro.reduzido)).toBe(4.5);
+  expect(ok(await post(root+'/'+parcial.id+'/aplicar',{revisao:0})).id).toBe(parcial.id);
+  expect((await db.produto.findUniqueOrThrow({where:{id:p.id}})).estoqueAtual).toBe(99);
+  expect((await db.produto.findUniqueOrThrow({where:{id:p2.id}})).estoqueAtual).toBe(99);
+  const restante=ok(await post(root,{...devolucao,chaveOperacao:randomUUID(),linhas:[...devolucao.linhas,{itemId:outroItem.id,loteId:null,quantidade:1,destino:'DISPONIVEL'}]}));
+  expect(Number(restante.valor)).toBe(13.5);
+  ok(await post(root+'/'+restante.id+'/aplicar',{revisao:0}));
+  expect((await db.contaReceber.findUniqueOrThrow({where:{id:titulo.id}})).status).toBe('CANCELADO');
+  for(const produtoId of [p.id,p2.id])expect((await db.produto.findUniqueOrThrow({where:{id:produtoId}})).estoqueAtual).toBe(100);
+  expect((await db.saldoDeposito.findMany({where:{empresaId:a.e.id,produtoId:{in:[p.id,p2.id]}},orderBy:{produtoId:'asc'}})).map(x=>x.reservada)).toEqual([4,2]);
+  expect((await svc.detalhe(c,pedido.id)).total).toBe('18');
  });
  it('portal B2B: permissão financeira individual, crédito, títulos e retornáveis próprios',async()=>{
   const a=await tenant(),b=await tenant(),contas=app.get(PortalB2BContasService),svc=app.get(PortalB2BFinanceiroService);

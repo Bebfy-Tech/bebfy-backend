@@ -148,3 +148,6 @@ Calcula quantidade de cada componente no servidor, escopo empresa/tabela do comp
 
 ### 50.8d.3a — carrinho exclusivo de combo
 Seleção por ID/revisão/quantidade, expansão no servidor, carrinho exclusivo (um tipo de combo por pedido, sem produtos avulsos), limpeza atômica, revisão e aprovação recalculadas por componente com snapshot. Reserva permanece transacional por produto. Recompra anterior volta a preços avulsos; devolução por componente ainda exige teste específico. Gate de produção preservado. CI pendente.
+
+### 50.8d.3b — devolução de componentes
+Corrige tipagem de embalagem opcional na expansão do combo. Cenário de integração adicional para retirada a prazo, conferência, expedição, devolução parcial de R$ 4,50 e saldo de R$ 13,50 mesmo após encerramento e reajuste de tabela. Utiliza política existente de devolução proporcional por item, sem repricing dos itens mantidos, e testa idempotência e reserva de outro pedido preservada. CI pendente. Gate de produção intacto.
