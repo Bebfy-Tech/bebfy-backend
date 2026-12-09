@@ -20,5 +20,11 @@ export class OperacaoAtacadoController{
  @Post(':id/carregamento') confirmar(@CurrentTenant() e:number,@Req() r:any,@Param('id') i:string,@Body() d:unknown){const v=cargaDto.safeParse(d),key=id.safeParse(i);if(!v.success||!key.success)throw new BadRequestException('Dados de carregamento inválidos.');return this.svc.confirmarCarregamento(e,this.ator(r),key.data,{revisao:v.data.revisao,linhas:v.data.linhas.map(l=>({itemId:l.itemId,loteId:l.loteId??null,quantidade:l.quantidade}))})}
  @Post(':id/recebimento') receber(@CurrentTenant() e:number,@Req() r:any,@Param('id') i:string,@Body() d:unknown){const v=z.object({revisao}).strict().safeParse(d),key=id.safeParse(i);if(!v.success||!key.success)throw new BadRequestException('Dados inválidos.');return this.svc.prepararPagamento(e,this.ator(r),key.data,v.data.revisao)}
  @Post(':id/expedir') expedir(@CurrentTenant() e:number,@Req() r:any,@Param('id') i:string,@Body() d:unknown){const v=z.object({revisao}).strict().safeParse(d),key=id.safeParse(i);if(!v.success||!key.success)throw new BadRequestException('Dados inválidos.');return this.svc.expedir(e,this.ator(r),key.data,v.data.revisao)}
+ @Post(':id/retirada')
+ retirar(@CurrentTenant() e:number,@Req() r:any,@Param('id') i:string,@Body() d:unknown){
+  const v=z.object({revisao,recebedor:z.string().trim().min(2).max(120),confirmacaoPresencial:z.literal(true)}).strict().safeParse(d),key=id.safeParse(i);
+  if(!v.success||!key.success)throw new BadRequestException('Confirme a entrega presencial e informe o recebedor.');
+  return this.svc.expedir(e,this.ator(r),key.data,v.data.revisao,v.data.recebedor);
+ }
  @Post(':id/acao') agir(@CurrentTenant() e:number,@Req() r:any,@Param('id') i:string,@Body() d:unknown){const v=dto.safeParse(d),key=id.safeParse(i);if(!v.success||!key.success)throw new BadRequestException('Dados operacionais inválidos.');return this.svc.agir(e,this.ator(r),key.data,v.data)}
 }

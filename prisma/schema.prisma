@@ -1856,6 +1856,7 @@ model PedidoAtacado {
  carregamentoItens Json?
  expedidoEm DateTime?
  expedidoPor String?
+ retiradaRecebedor String? @db.VarChar(120)
  revisao Int @default(0)
  condicoes Json
  total Decimal @db.Decimal(18,2)

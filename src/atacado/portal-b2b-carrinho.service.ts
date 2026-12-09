@@ -20,7 +20,7 @@ const cancelarDto=z.object({revisao:z.number().int().min(0).max(2147483646),moti
 const snapshotItem=item.extend({produtoNome:z.string(),embalagemNome:z.string(),unidades:z.number().int().positive(),precoUnitario:z.string(),total:z.string()}).strip();
 const snapshotCondicoes=z.object({enderecoNome:z.string().nullable(),enderecoEntrega:z.string().nullable(),pagamento:z.enum(['AVISTA','PRAZO']),prazoDias:z.number().int().nonnegative(),entregaPortal:snapshotEntregaPortal.optional()}).strip();
 const resumoPedido={id:true,status:true,faseOperacional:true,revisao:true,total:true,criadoEm:true,atualizadoEm:true,expedidoEm:true} as const;
-const detalhePedido={...resumoPedido,condicoes:true,orcamento:{select:{observacao:true,validadeAte:true}},itens:{select:{produtoId:true,unidades:true,total:true,snapshot:true},orderBy:{produtoId:'asc' as const}}} as const;
+const detalhePedido={...resumoPedido,retiradaRecebedor:true,condicoes:true,orcamento:{select:{observacao:true,validadeAte:true}},itens:{select:{produtoId:true,unidades:true,total:true,snapshot:true},orderBy:{produtoId:'asc' as const}}} as const;
 const finalizarDto=z.object({revisao:z.number().int().min(1).max(2147483646),enderecoId:z.string().trim().min(1).max(80).nullable(),modalidade:modalidadePortal.optional(),pagamento:z.enum(['AVISTA','PRAZO']),observacao:z.string().trim().max(1000).nullable()}).strict();
 const enviarDto=finalizarDto.extend({chave:z.string().uuid(),confirmacao:z.string().regex(/^[a-f0-9]{64}$/)}).strict();
 type Finalizar={revisao:number;enderecoId:string|null;modalidade?:'ENTREGA'|'RETIRADA';pagamento:'AVISTA'|'PRAZO';observacao:string|null};
@@ -140,7 +140,7 @@ export class PortalB2BCarrinhoService{
  async detalhe(c:Contexto,id:string){
   return this.db.$transaction(async tx=>{
    await this.conta(tx,c);
-   const {condicoes,itens,orcamento,...p}=await this.pedidoProprio(tx,c,id);
+   const {condicoes,itens,orcamento,retiradaRecebedor,...p}=await this.pedidoProprio(tx,c,id);
    const cond=snapshotCondicoes.safeParse(condicoes);
    if(!cond.success)throw new ConflictException('Detalhes do pedido indisponíveis.');
    const linhas=itens.map(i=>{
@@ -149,7 +149,7 @@ export class PortalB2BCarrinhoService{
     const s=snap.data;
     return {produtoId:i.produtoId,nome:s.produtoNome,embalagemId:s.embalagemId??null,embalagemNome:s.embalagemNome,quantidade:s.quantidade,unidades:i.unidades,precoUnitario:s.precoUnitario,total:i.total.toString()};
    });
-   return {...p,total:p.total.toString(),...cond.data,observacao:orcamento.observacao,validadeAte:orcamento.validadeAte,itens:linhas,podeCancelar:p.status==='RASCUNHO'&&p.faseOperacional==='AGUARDANDO'};
+   return {...p,total:p.total.toString(),...cond.data,retiradaConfirmada:!!retiradaRecebedor&&p.status==='EXPEDIDO',observacao:orcamento.observacao,validadeAte:orcamento.validadeAte,itens:linhas,podeCancelar:p.status==='RASCUNHO'&&p.faseOperacional==='AGUARDANDO'};
   },{isolationLevel:Prisma.TransactionIsolationLevel.RepeatableRead});
  }
  async cancelarPedido(c:Contexto,id:string,body:unknown,tokenHttp?:string){

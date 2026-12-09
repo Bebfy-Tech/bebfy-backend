@@ -11,6 +11,7 @@ import {aplicarCasco} from '../produtos/vasilhames/saldos';
 import {diaComercial} from './precos-regras';
 import {validarFase,validarLinhas,exigirCompleto} from './operacao-regras';
 import type {AcaoOperacional} from './operacao-regras';
+import {modalidadeOperacional,validarRecebedorRetirada} from './retirada-portal-regras';
 type ItemCarga={id:string;produtoId:number;produtoNome:string;embalagemNome:string;unidades:number;conferidas:number;lotesSugeridos:{loteId:number;numeroLote:string|null;dataVencimento:string|null;quantidade:number}[];semLote:number};
 const chaveConta=(id:string)=>'ATACADO:'+id;
 const assinaturaCarga=(itens:ItemCarga[])=>JSON.stringify(itens.flatMap(i=>[...i.lotesSugeridos.map(l=>JSON.stringify([i.id,i.produtoId,l.loteId,l.numeroLote,l.dataVencimento,l.quantidade])),...(i.semLote?[JSON.stringify([i.id,i.produtoId,null,null,null,i.semLote])]:[])]).sort());
@@ -37,8 +38,8 @@ export class OperacaoAtacadoService{
   const gestor=await this.acesso(this.db,e,a);
   const deps=gestor?undefined:(await this.db.acessoDeposito.findMany({where:{empresaId:e,funcionarioId:a,permissoes:{hasEvery:['CONSULTAR','AJUSTAR']}},select:{depositoId:true}})).map(x=>x.depositoId);
   const where={empresaId:e,status:{in:['RESERVADO','EXPEDIDO']},...(deps?{depositoId:{in:deps}}:{})};
-  const [total,itens]=await this.db.$transaction([this.db.pedidoAtacado.count({where}),this.db.pedidoAtacado.findMany({where,orderBy:[{status:'desc'},{reservaAte:'asc'},{id:'asc'}],skip:(pagina-1)*30,take:30,select:{id:true,revisao:true,faseOperacional:true,reservaAte:true,depositoId:true,criadoEm:true,condicoes:true,separadorId:true,conferenteId:true,carregamentoEm:true,carregamentoPor:true,expedidoEm:true,expedidoPor:true,itens:{select:{id:true,produtoId:true,unidades:true,separadas:true,conferidas:true,snapshot:true}}}})]);
-  return {total,pagina,limite:30,itens:itens.map(({condicoes,itens,...p})=>({...p,clienteNome:(condicoes as {clienteNome?:string}).clienteNome??'',itens:itens.map(({snapshot,...i})=>({...i,produtoNome:(snapshot as {produtoNome?:string}).produtoNome??'',embalagemNome:(snapshot as {embalagemNome?:string}).embalagemNome??''}))}))};
+  const [total,itens]=await this.db.$transaction([this.db.pedidoAtacado.count({where}),this.db.pedidoAtacado.findMany({where,orderBy:[{status:'desc'},{reservaAte:'asc'},{id:'asc'}],skip:(pagina-1)*30,take:30,select:{id:true,revisao:true,faseOperacional:true,reservaAte:true,depositoId:true,criadoEm:true,condicoes:true,separadorId:true,conferenteId:true,carregamentoEm:true,carregamentoPor:true,expedidoEm:true,expedidoPor:true,retiradaRecebedor:true,itens:{select:{id:true,produtoId:true,unidades:true,separadas:true,conferidas:true,snapshot:true}}}})]);
+  return {total,pagina,limite:30,itens:itens.map(({condicoes,itens,...p})=>({...p,modalidade:modalidadeOperacional(condicoes),clienteNome:(condicoes as {clienteNome?:string}).clienteNome??'',itens:itens.map(({snapshot,...i})=>({...i,produtoNome:(snapshot as {produtoNome?:string}).produtoNome??'',embalagemNome:(snapshot as {embalagemNome?:string}).embalagemNome??''}))}))};
  }
  // Read-only proposal: no physical stock, reservation, financial or lot mutation.
  async prepararExpedicao(e:number,a:string,id:string){
@@ -50,7 +51,7 @@ export class OperacaoAtacadoService{
    const deposito=await tx.deposito.findFirstOrThrow({where:{empresaId:e,id:p.depositoId},select:{id:true,nome:true,codigo:true}});
    const cond=p.condicoes as {clienteNome?:string;enderecoEntrega?:string|null;pagamento?:string};
    const conta=await this.contaPedido(tx,e,id);
-   return {id:p.id,revisao:p.revisao,deposito,clienteNome:cond.clienteNome??'',enderecoEntrega:cond.enderecoEntrega??null,pagamento:cond.pagamento??'',reservaAte:p.reservaAte,geradoEm:p.expedidoEm,natureza:'EXPEDIDO' as const,carregamentoEm:p.carregamentoEm,carregamentoPor:p.carregamentoPor,expedidoEm:p.expedidoEm,expedidoPor:p.expedidoPor,itens:p.carregamentoItens,carregamentoItens:p.carregamentoItens,conta};
+   return {id:p.id,revisao:p.revisao,modalidade:modalidadeOperacional(p.condicoes),retiradaRecebedor:p.retiradaRecebedor,deposito,clienteNome:cond.clienteNome??'',enderecoEntrega:cond.enderecoEntrega??null,pagamento:cond.pagamento??'',reservaAte:p.reservaAte,geradoEm:p.expedidoEm,natureza:'EXPEDIDO' as const,carregamentoEm:p.carregamentoEm,carregamentoPor:p.carregamentoPor,expedidoEm:p.expedidoEm,expedidoPor:p.expedidoPor,itens:p.carregamentoItens,carregamentoItens:p.carregamentoItens,conta};
   });
  }
  private async previaTx(tx:Prisma.TransactionClient,e:number,a:string,id:string){
@@ -61,7 +62,7 @@ export class OperacaoAtacadoService{
    const dep=await tx.deposito.findFirst({where:{empresaId:e,id:p.depositoId,ativo:true,permiteVenda:true},select:{id:true,nome:true,codigo:true}});
    if(!dep)throw new ConflictException('Depósito indisponível para expedição.');
    const cond=p.condicoes as {clienteNome?:string;enderecoEntrega?:string|null;pagamento?:string};
-   const base={id:p.id,revisao:p.revisao,deposito:dep,clienteNome:cond.clienteNome??'',enderecoEntrega:cond.enderecoEntrega??null,pagamento:cond.pagamento??'',reservaAte:p.reservaAte,geradoEm:new Date(),natureza:'SUGESTAO_SEM_BAIXA' as const,carregamentoEm:p.carregamentoEm,carregamentoPor:p.carregamentoPor};
+   const base={id:p.id,revisao:p.revisao,modalidade:modalidadeOperacional(p.condicoes),retiradaRecebedor:p.retiradaRecebedor,deposito:dep,clienteNome:cond.clienteNome??'',enderecoEntrega:cond.enderecoEntrega??null,pagamento:cond.pagamento??'',reservaAte:p.reservaAte,geradoEm:new Date(),natureza:'SUGESTAO_SEM_BAIXA' as const,carregamentoEm:p.carregamentoEm,carregamentoPor:p.carregamentoPor};
    const hoje=diaComercial().toISOString().slice(0,10);
    const itens:ItemCarga[]=[];
    for(const i of p.itens){
@@ -120,12 +121,14 @@ export class OperacaoAtacadoService{
    return conta;
   });
  }
- async expedir(e:number,a:string,id:string,rev:number){
+ async expedir(e:number,a:string,id:string,rev:number,recebedorRetirada?:string){
   return this.comercial.serial(async tx=>{
    await lockEmpresaDepositos(tx,e);
    const p=await this.pedidos.fichaPedido(tx,e,id);
    if(!p.depositoId||!(await this.acesso(tx,e,a,p.depositoId)))throw new ForbiddenException('Somente gestores podem autorizar a saída.');
    if(p.status!=='RESERVADO'||p.faseOperacional!=='CONFERIDO'||p.revisao!==rev||!p.carregamentoEm||!p.carregamentoItens)throw new ConflictException('Carregamento não confirmado, alterado ou já expedido.');
+   const retiradaRecebedor=validarRecebedorRetirada(p.condicoes,recebedorRetirada);
+   if(retiradaRecebedor&&await tx.paradaCargaAtacado.count({where:{empresaId:e,pedidoId:id,vinculada:true}}))throw new ConflictException('Pedido vinculado a uma carga. Regularize antes da retirada.');
    // Serialize against other stock operations, using the existing warehouse and product lock order.
    const dep=p.depositoId;
    await tx.$queryRaw`SELECT "id" FROM "Deposito" WHERE "empresaId"=${e} AND "id"=${dep} FOR UPDATE`;
@@ -175,9 +178,9 @@ export class OperacaoAtacadoService{
     }
    }
    const em=new Date();
-   await tx.pedidoAtacado.update({where:{id},data:{status:'EXPEDIDO',faseOperacional:'EXPEDIDO',expedidoEm:em,expedidoPor:a,revisao:{increment:1}}});
-   await this.comercial.audit(tx,e,a,'PedidoAtacado',id,'EXPEDIR_PEDIDO',{contaId:conta.id,depositoId:dep,itens:previa.itens,expedidoEm:em});
-   return {id,revisao:rev+1,faseOperacional:'EXPEDIDO',expedidoEm:em,contaId:conta.id};
+   await tx.pedidoAtacado.update({where:{id},data:{status:'EXPEDIDO',faseOperacional:'EXPEDIDO',expedidoEm:em,expedidoPor:a,retiradaRecebedor,revisao:{increment:1}}});
+   await this.comercial.audit(tx,e,a,'PedidoAtacado',id,retiradaRecebedor?'CONFIRMAR_RETIRADA_PRESENCIAL':'EXPEDIR_PEDIDO',{contaId:conta.id,depositoId:dep,itens:previa.itens,expedidoEm:em,...(retiradaRecebedor?{recebedor:retiradaRecebedor}:{})});
+   return {id,revisao:rev+1,faseOperacional:'EXPEDIDO',modalidade:retiradaRecebedor?'RETIRADA':'ENTREGA',expedidoEm:em,contaId:conta.id};
   });
  }
  async agir(e:number,a:string,id:string,d:Dados){

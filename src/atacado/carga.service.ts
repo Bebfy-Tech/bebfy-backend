@@ -1,3 +1,4 @@
+import {modalidadeOperacional} from './retirada-portal-regras';
 import {BadRequestException,ConflictException,ForbiddenException,Injectable,NotFoundException} from '@nestjs/common';
 import {Prisma} from '@prisma/client';
 import {PrismaService} from '../core/prisma/prisma.service';
@@ -33,7 +34,7 @@ export class CargaAtacadoService{
  async pedidos(e:number,a:string,depositoId:string,pagina:number){
   await this.acesso(this.db,e,a);
   if(!await this.db.deposito.findFirst({where:{empresaId:e,id:depositoId,ativo:true},select:{id:true}}))throw new BadRequestException('Depósito indisponível.');
-  const where:Prisma.PedidoAtacadoWhereInput={empresaId:e,depositoId,status:'EXPEDIDO',faseOperacional:'EXPEDIDO',paradasCarga:{none:{vinculada:true}}};
+  const where:Prisma.PedidoAtacadoWhereInput={empresaId:e,depositoId,status:'EXPEDIDO',faseOperacional:'EXPEDIDO',retiradaRecebedor:null,paradasCarga:{none:{vinculada:true}}};
   const [total,itens]=await this.db.$transaction([this.db.pedidoAtacado.count({where}),this.db.pedidoAtacado.findMany({where,select:{id:true,condicoes:true,total:true,expedidoEm:true,itens:{select:{unidades:true}}},orderBy:[{expedidoEm:'asc'},{id:'asc'}],skip:(pagina-1)*30,take:30})]);
   return {total,pagina,limite:30,itens:itens.map(p=>({id:p.id,clienteNome:condicoes(p).clienteNome??'',enderecoEntrega:condicoes(p).enderecoEntrega??null,total:p.total,expedidoEm:p.expedidoEm,unidades:p.itens.reduce((s,i)=>s+i.unidades,0)}))};
  }
@@ -50,10 +51,11 @@ export class CargaAtacadoService{
   if(ocupada)throw new ConflictException('Veículo ou motorista já alocado em outra carga ativa.');
   const totais=totalizarCarga(d.paradas,v.capacidadeKg,v.capacidadeLitros);
   const ids=d.paradas.map(p=>p.pedidoId);
-  const pedidos=await tx.pedidoAtacado.findMany({where:{empresaId:e,id:{in:ids},depositoId:d.depositoId,status:'EXPEDIDO',faseOperacional:'EXPEDIDO',paradasCarga:{none:{vinculada:true,...(atualId?{cargaId:{not:atualId}}:{})}}},include:{itens:{orderBy:{produtoId:'asc'}}}});
+  const pedidos=await tx.pedidoAtacado.findMany({where:{empresaId:e,id:{in:ids},depositoId:d.depositoId,status:'EXPEDIDO',faseOperacional:'EXPEDIDO',retiradaRecebedor:null,paradasCarga:{none:{vinculada:true,...(atualId?{cargaId:{not:atualId}}:{})}}},include:{itens:{orderBy:{produtoId:'asc'}}}});
   if(pedidos.length!==ids.length)throw new ConflictException('Pedido indisponível, não expedido, de outro depósito ou já vinculado.');
   const paradas=d.paradas.map((p,i)=>{
    const pedido=pedidos.find(x=>x.id===p.pedidoId)!;const c=condicoes(pedido);
+   if(modalidadeOperacional(pedido.condicoes)==='RETIRADA')throw new ConflictException('Retirada presencial não pode integrar uma carga.');
    if(!c.enderecoEntrega?.trim())throw new BadRequestException('Pedido '+p.pedidoId.slice(0,8)+' sem endereço de entrega.');
    return {empresaId:e,pedidoId:p.pedidoId,ordem:i+1,pesoGramas:p.pesoGramas,volumeLitros:p.volumeLitros??null,snapshotPedido:json({clienteNome:c.clienteNome,enderecoEntrega:c.enderecoEntrega,pagamento:c.pagamento,total:pedido.total,expedidoEm:pedido.expedidoEm,itens:pedido.itens.map(j=>({produtoId:j.produtoId,unidades:j.unidades,snapshot:j.snapshot})),carregamentoItens:pedido.carregamentoItens})};
   });
