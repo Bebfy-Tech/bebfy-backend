@@ -110,7 +110,7 @@ export class ComercialService {
    if(id&&!anterior)throw new NotFoundException('Endereço não encontrado.');
    if(!id&&await tx.enderecoClienteB2B.count({where:{empresaId:e,perfilId}})>=100)throw new BadRequestException('Limite de 100 endereços por cliente.');
    const {revisao,...dados}=d;
-   const atual=anterior?await tx.enderecoClienteB2B.update({where:{id:anterior.id},data:dados}):await tx.enderecoClienteB2B.create({data:{...dados,empresaId:e,perfilId}});
+   const atual=anterior?await tx.enderecoClienteB2B.update({where:{id:anterior.id},data:{...dados,cep:anterior.endereco===dados.endereco?anterior.cep:null}}):await tx.enderecoClienteB2B.create({data:{...dados,empresaId:e,perfilId}});
    await tx.perfilClienteB2B.update({where:{id:perfilId},data:{revisao:{increment:1}}});
    await this.audit(tx,e,a,'PerfilClienteB2B',perfilId,'SALVAR_ENDERECO_B2B',{anterior,atual});
    return atual;

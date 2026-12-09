@@ -1897,6 +1897,7 @@ model EnderecoClienteB2B {
  perfil PerfilClienteB2B @relation(fields:[empresaId,perfilId],references:[empresaId,id],onDelete:Restrict)
  nome String @db.VarChar(100)
  endereco String @db.VarChar(500)
+ cep String? @db.VarChar(8)
  ativo Boolean @default(true)
  criadoEm DateTime @default(now())
  atualizadoEm DateTime @updatedAt

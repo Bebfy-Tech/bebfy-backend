@@ -8,6 +8,7 @@ import {createHash} from 'node:crypto';
 import {PedidosService} from './pedidos.service';
 import {testeExpirado} from '../core/auth/teste-acesso';
 import {exigirSessaoPortalTx} from './portal-b2b-sessao-tx';
+import {modalidadePortal,snapshotEntregaPortal} from './portal-b2b-entrega.service';
 
 type Tx=Prisma.TransactionClient;
 // Server-owned context only. No controller or module release in this change.
@@ -17,14 +18,14 @@ const itens=z.array(item).max(100).refine(v=>new Set(v.map(i=>i.produtoId)).size
 const salvarDto=z.object({revisao:z.number().int().min(0).max(2147483646),itens}).strict();
 const cancelarDto=z.object({revisao:z.number().int().min(0).max(2147483646),motivo:z.string().trim().min(3).max(500)}).strict();
 const snapshotItem=item.extend({produtoNome:z.string(),embalagemNome:z.string(),unidades:z.number().int().positive(),precoUnitario:z.string(),total:z.string()}).strip();
-const snapshotCondicoes=z.object({enderecoNome:z.string().nullable(),enderecoEntrega:z.string().nullable(),pagamento:z.enum(['AVISTA','PRAZO']),prazoDias:z.number().int().nonnegative()}).strip();
+const snapshotCondicoes=z.object({enderecoNome:z.string().nullable(),enderecoEntrega:z.string().nullable(),pagamento:z.enum(['AVISTA','PRAZO']),prazoDias:z.number().int().nonnegative(),entregaPortal:snapshotEntregaPortal.optional()}).strip();
 const resumoPedido={id:true,status:true,faseOperacional:true,revisao:true,total:true,criadoEm:true,atualizadoEm:true,expedidoEm:true} as const;
 const detalhePedido={...resumoPedido,condicoes:true,orcamento:{select:{observacao:true,validadeAte:true}},itens:{select:{produtoId:true,unidades:true,total:true,snapshot:true},orderBy:{produtoId:'asc' as const}}} as const;
-const finalizarDto=z.object({revisao:z.number().int().min(1).max(2147483646),enderecoId:z.string().trim().min(1).max(80),pagamento:z.enum(['AVISTA','PRAZO']),observacao:z.string().trim().max(1000).nullable()}).strict();
+const finalizarDto=z.object({revisao:z.number().int().min(1).max(2147483646),enderecoId:z.string().trim().min(1).max(80).nullable(),modalidade:modalidadePortal.optional(),pagamento:z.enum(['AVISTA','PRAZO']),observacao:z.string().trim().max(1000).nullable()}).strict();
 const enviarDto=finalizarDto.extend({chave:z.string().uuid(),confirmacao:z.string().regex(/^[a-f0-9]{64}$/)}).strict();
-type Finalizar={revisao:number;enderecoId:string;pagamento:'AVISTA'|'PRAZO';observacao:string|null};
+type Finalizar={revisao:number;enderecoId:string|null;modalidade?:'ENTREGA'|'RETIRADA';pagamento:'AVISTA'|'PRAZO';observacao:string|null};
 const hash=(dados:unknown)=>createHash('sha256').update(JSON.stringify(dados)).digest('hex');
-function normalizarFinalizacao(d: z.output<typeof finalizarDto>):Finalizar{return {revisao:d.revisao,enderecoId:d.enderecoId!,pagamento:d.pagamento!,observacao:d.observacao??null}}
+function normalizarFinalizacao(d: z.output<typeof finalizarDto>):Finalizar{return {revisao:d.revisao,enderecoId:d.enderecoId??null,...(d.modalidade?{modalidade:d.modalidade}:{}),pagamento:d.pagamento!,observacao:d.observacao??null}}
 type Linha={produtoId:number;embalagemId:string|null;quantidade:number};
 function validarItens(dados:unknown):Linha[]{
  const v=itens.safeParse(dados);
@@ -74,27 +75,30 @@ export class PortalB2BCarrinhoService{
   const linhas=validarItens(row.itens);
   const cotacao=await this.cotar(tx,c,perfil,linhas);
   if(!cotacao.minimoAtingido||cotacao.total===null)throw new BadRequestException('Revise os itens e o pedido mínimo.');
-  const endereco=await tx.enderecoClienteB2B.findFirst({where:{empresaId:c.empresaId,perfilId:c.perfilId,id:d.enderecoId,ativo:true},select:{id:true,nome:true,endereco:true}});
-  if(!endereco)throw new BadRequestException('Endereço indisponível.');
+  if(d.modalidade==='RETIRADA'&&d.enderecoId!==null)throw new BadRequestException('Retirada não aceita endereço de entrega.');
+  if(d.modalidade!=='RETIRADA'&&!d.enderecoId)throw new BadRequestException('Informe o endereço de entrega.');
+  const endereco=d.enderecoId?await tx.enderecoClienteB2B.findFirst({where:{empresaId:c.empresaId,perfilId:c.perfilId,id:d.enderecoId,ativo:true},select:{id:true,nome:true,endereco:true,cep:true}}):null;
+  if(d.enderecoId&&!endereco)throw new BadRequestException('Endereço indisponível.');
   // Internal order validity for review; not a promised delivery date.
   const validadeAte=new Date(diaComercial().getTime()+86400000).toISOString().slice(0,10);
   let dados:Awaited<ReturnType<PedidosService['calcularSolicitacaoPortalTx']>>;
   try{
-   dados=await this.pedidos.calcularSolicitacaoPortalTx(tx,c.empresaId,{perfilId:c.perfilId,enderecoId:d.enderecoId,validadeAte,pagamento:d.pagamento,observacao:d.observacao,itens:linhas.map(i=>({...i,descontoPercentual:0}))});
+   dados=await this.pedidos.calcularSolicitacaoPortalTx(tx,c.empresaId,{perfilId:c.perfilId,enderecoId:d.enderecoId,validadeAte,pagamento:d.pagamento,observacao:d.observacao,itens:linhas.map(i=>({...i,descontoPercentual:0}))},d.modalidade);
   }catch(err){
    if(err instanceof BadRequestException||err instanceof NotFoundException)throw new BadRequestException('Condições comerciais indisponíveis. Revise o pedido.');
    throw err;
   }
   // Digest binds the reviewed snapshot, not a credential or proof of authorization.
   const confirmacao=hash({c,d,validadeAte,dados:{...dados,total:dados.total.toString()}});
-  return {dados,resposta:{revisao:d.revisao,confirmacao,itens:cotacao.itens,total:dados.total.toString(),endereco,pagamento:d.pagamento,observacao:d.observacao,validadeAte,aviso:'Solicitação sujeita à aprovação, estoque, entrega e condições comerciais. Nenhuma cobrança ou reserva automática.'}};
+  const cond=snapshotCondicoes.parse(dados.condicoes);
+  return {dados,resposta:{revisao:d.revisao,confirmacao,itens:cotacao.itens,total:dados.total.toString(),endereco,entregaPortal:cond.entregaPortal??null,pagamento:d.pagamento,observacao:d.observacao,validadeAte,aviso:'Solicitação sujeita à aprovação, estoque, entrega e condições comerciais. Nenhuma cobrança ou reserva automática.'}};
  }
  async revisarPedido(c:Contexto,body:unknown,tokenHttp?:string){
-  const v=finalizarDto.safeParse(body);if(!v.success)throw new BadRequestException('Dados da finalização inválidos.');
+  const v=finalizarDto.safeParse(body);if(!v.success||tokenHttp!==undefined&&!v.data.modalidade)throw new BadRequestException('Dados da finalização inválidos.');
   return this.db.$transaction(async tx=>{if(tokenHttp!==undefined)await exigirSessaoPortalTx(tx,c,tokenHttp);return (await this.prepararFinalizacao(tx,c,normalizarFinalizacao(v.data))).resposta;},{isolationLevel:Prisma.TransactionIsolationLevel.RepeatableRead,timeout:20000});
  }
  async enviarPedido(c:Contexto,body:unknown,tokenHttp?:string){
-  const v=enviarDto.safeParse(body);if(!v.success)throw new BadRequestException('Confirmação inválida.');
+  const v=enviarDto.safeParse(body);if(!v.success||tokenHttp!==undefined&&!v.data.modalidade)throw new BadRequestException('Confirmação inválida.');
   const d=normalizarFinalizacao(v.data),chave=v.data.chave!,confirmacao=v.data.confirmacao!;
   const hashRequisicao=hash({d,confirmacao});
   return this.comercial.serial(async tx=>{

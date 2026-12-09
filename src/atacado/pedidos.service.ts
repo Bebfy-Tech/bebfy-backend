@@ -8,6 +8,7 @@ import {escolherDeposito} from '../produtos/depositos/operacao-deposito';
 import {travarProduto} from '../produtos/lotes/rastreabilidade';
 import {lockEmpresaDepositos} from '../saas/depositos-entitlement';
 import type {OrcamentoDto} from './pedidos.dto';
+import {calcularEntregaPortalTx,snapshotEntregaPortal} from './portal-b2b-entrega.service';
 type Tx=Prisma.TransactionClient;
 const json=(x:unknown):Prisma.InputJsonValue=>JSON.parse(JSON.stringify(x));
 type ItemSnapshot={produtoId:number;produtoNome:string;embalagemId:string|null;embalagemNome:string;quantidade:number;fator:number;unidades:number;total:string;precoUnitario:string;descontoPercentual:string};
@@ -34,8 +35,14 @@ export class PedidosService{
   return {perfilId:p.id,validadeAte,itens:json(linhas),condicoes:json(condicoes),total,observacao:d.observacao};
  }
  // Internal transaction helpers for the portal. Never accept precomputed values from HTTP.
- async calcularSolicitacaoPortalTx(tx:Tx,e:number,d:OrcamentoDto){
+ async calcularSolicitacaoPortalTx(tx:Tx,e:number,d:OrcamentoDto,modalidade?:'ENTREGA'|'RETIRADA'){
   const dados=await this.calcular(tx,e,d);
+  if(modalidade){
+   const endereco=d.enderecoId?await tx.enderecoClienteB2B.findFirst({where:{empresaId:e,perfilId:d.perfilId,id:d.enderecoId,ativo:true},select:{endereco:true,cep:true}}):null;
+   const entregaPortal=await calcularEntregaPortalTx(tx,e,modalidade,endereco,dados.total);
+   dados.total=new Prisma.Decimal(entregaPortal.total);
+   dados.condicoes=json({...dados.condicoes as object,entregaPortal,...(modalidade==='RETIRADA'?{enderecoId:null,enderecoNome:'Retirada no estabelecimento',enderecoEntrega:null}:{})});
+  }
   if(d.pagamento==='PRAZO'&&!(await this.comercial.creditoTx(tx,e,d.perfilId,dados.total)).aprovavel)throw new BadRequestException('Pagamento a prazo indisponível para este pedido.');
   return dados;
  }
@@ -104,6 +111,16 @@ export class PedidosService{
    await tx.$queryRaw`SELECT "id" FROM "Deposito" WHERE "empresaId"=${e} AND "id"=${dep.id} FOR UPDATE`;
    const origemPortal=await tx.solicitacaoPedidoPortal.findUnique({where:{empresaId_pedidoId:{empresaId:e,pedidoId:p.id}},select:{comprador:{select:{situacao:true,perfilId:true}}}});
    if(origemPortal&&(origemPortal.comprador.situacao!=='ATIVO'||origemPortal.comprador.perfilId!==p.perfilId))throw new ConflictException('Comprador do portal indisponível.');
+   const condPortal=p.condicoes as {entregaPortal?:unknown;enderecoId?:string|null};
+   if(origemPortal&&condPortal.entregaPortal!==undefined){
+    const snap=snapshotEntregaPortal.parse(condPortal.entregaPortal);
+    const endereco=condPortal.enderecoId?await tx.enderecoClienteB2B.findFirst({where:{empresaId:e,perfilId:p.perfilId,id:condPortal.enderecoId,ativo:true},select:{endereco:true,cep:true}}):null;
+    const subtotal=p.itens.reduce((s,i)=>s.plus(i.total),new Prisma.Decimal(0));
+    const atual=await calcularEntregaPortalTx(tx,e,snap.modalidade,endereco,subtotal);
+    if(JSON.stringify(atual)!==JSON.stringify(snap)||!p.total.eq(atual.total))throw new ConflictException('Condições de atendimento alteradas. Gere nova solicitação.');
+    // Fail closed until freight refund and pickup handoff are integrated with the operational lifecycle.
+    if(snap.modalidade==='RETIRADA'||!new Prisma.Decimal(snap.frete).isZero())throw new ConflictException('Modalidade ainda em homologação operacional. Não é permitido reservar ou cobrar este pedido.');
+   }
    for(const i of p.itens){
     await travarProduto(tx,e,i.produtoId);
     if(origemPortal&&!await tx.produto.findFirst({where:{empresaId:e,id:i.produtoId,ativo:true,portalPublicado:true,ncm:{equals:this.db.produto.fields.portalNcmRevisado}},select:{id:true}}))throw new ConflictException('Produto não disponível no portal. Revise o pedido.');

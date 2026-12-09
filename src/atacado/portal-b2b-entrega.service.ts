@@ -29,6 +29,29 @@ type Config=z.output<typeof config>;
 const padrao=():Config=>({entregaAtiva:false,retiradaAtiva:false,enderecoRetirada:'',instrucoes:'',horariosEntrega:[],horariosRetirada:[],regioes:[]});
 function validar<T>(s:z.ZodType<T>,v:unknown):T{const r=s.safeParse(v);if(!r.success)throw new BadRequestException('Confira as regiões, faixas de CEP, valores e horários.');return r.data;}
 function ler(v:unknown):Config{return v==null?padrao():validar(config,v);}
+export const modalidadePortal=z.enum(['ENTREGA','RETIRADA']);
+export const snapshotEntregaPortal=z.object({modalidade:modalidadePortal,revisao:z.number().int().positive(),regiaoId:z.string().uuid().nullable(),regiaoNome:z.string().nullable(),cep:cep.nullable(),endereco:z.string().max(500),subtotalProdutos:z.string(),frete:z.string(),total:z.string()}).strict();
+export type SnapshotEntregaPortal=z.output<typeof snapshotEntregaPortal>;
+export async function calcularEntregaPortalTx(tx:Tx,e:number,modalidade:'ENTREGA'|'RETIRADA',endereco:{endereco:string;cep:string|null}|null,subtotal:Prisma.Decimal):Promise<SnapshotEntregaPortal>{
+ const row=await tx.configEntregaPortalB2B.findUnique({where:{empresaId:e}});
+ if(!row)throw new BadRequestException('Entrega e retirada ainda não configuradas.');
+ const c=ler(row.configuracao);
+ let frete=new Prisma.Decimal(0),regiaoId:string|null=null,regiaoNome:string|null=null,cepEntrega:string|null=null,local='';
+ if(modalidade==='ENTREGA'){
+  if(!c.entregaAtiva||!endereco?.cep)throw new BadRequestException('Entrega indisponível. Cadastre ou atualize o endereço com CEP.');
+  const r=c.regioes.find(r=>r.cepInicio<=endereco.cep!&&endereco.cep!<=r.cepFim);
+  if(!r)throw new BadRequestException('CEP fora das regiões atendidas.');
+  if(subtotal.lt(new Prisma.Decimal(r.pedidoMinimoCentavos).div(100)))throw new BadRequestException('Pedido abaixo do mínimo da região.');
+  frete=r.gratisAPartirCentavos!==null&&subtotal.gte(new Prisma.Decimal(r.gratisAPartirCentavos).div(100))?new Prisma.Decimal(0):new Prisma.Decimal(r.freteCentavos).div(100);
+  regiaoId=r.id;regiaoNome=r.nome;cepEntrega=endereco.cep;local=endereco.endereco;
+ }else{
+  if(!c.retiradaAtiva)throw new BadRequestException('Retirada indisponível.');
+  local=c.enderecoRetirada;
+ }
+ const total=subtotal.plus(frete);
+ if(total.gt('9999999999999999.99'))throw new BadRequestException('Total fora dos limites comerciais.');
+ return {modalidade,revisao:row.revisao,regiaoId,regiaoNome,cep:cepEntrega,endereco:local,subtotalProdutos:subtotal.toString(),frete:frete.toString(),total:total.toString()};
+}
 @Injectable()
 export class PortalB2BEntregaService{
  constructor(private readonly db:PrismaService,private readonly comercial:ComercialService){}

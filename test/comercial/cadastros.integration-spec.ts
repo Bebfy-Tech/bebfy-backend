@@ -515,6 +515,22 @@ describe('Comercial atacado: API real e isolamento',()=>{
   await db.faixaPrecoAtacado.create({data:{empresaId:a.e.id,tabelaId:tabela.id,produtoId:p.id,minimoUnidades:1,precoUnitario:5}});
   await svc.salvar(c,{revisao:0,itens:[{produtoId:p.id,embalagemId:null,quantidade:3}]});
   const d={revisao:1,enderecoId:e.id,pagamento:'AVISTA',observacao:'Entregar na matriz'};
+  const entrega=app.get(PortalB2BEntregaService),padrao=(await entrega.consultar(a.e.id,gestor.id)).configuracao;
+  await expect(svc.revisarPedido(c,{...d,modalidade:'ENTREGA'})).rejects.toMatchObject({status:400});
+  const regiao={id:randomUUID(),nome:'Centro QA',cepInicio:'74000000',cepFim:'74009999',freteCentavos:500,gratisAPartirCentavos:2000,pedidoMinimoCentavos:1000};
+  const periodo={dia:1,inicio:'08:00',fim:'18:00'};
+  const config={...padrao,entregaAtiva:true,retiradaAtiva:true,enderecoRetirada:'Rua Retirada QA, 1',horariosEntrega:[periodo],horariosRetirada:[periodo],regioes:[regiao]};
+  await entrega.salvar(a.e.id,gestor.id,{revisao:0,configuracao:config});
+  await expect(svc.revisarPedido(c,{...d,modalidade:'ENTREGA'})).rejects.toMatchObject({status:400});
+  await db.enderecoClienteB2B.update({where:{id:e.id},data:{cep:'74100000'}});
+  await expect(svc.revisarPedido(c,{...d,modalidade:'ENTREGA'})).rejects.toMatchObject({status:400});
+  await db.enderecoClienteB2B.update({where:{id:e.id},data:{cep:'74000001'}});
+  const comFrete=await svc.revisarPedido(c,{...d,modalidade:'ENTREGA'});expect(comFrete.total).toBe('20');expect(comFrete.entregaPortal).toMatchObject({modalidade:'ENTREGA',subtotalProdutos:'15',frete:'5',total:'20'});
+  const retirada=await svc.revisarPedido(c,{...d,enderecoId:null,modalidade:'RETIRADA'});expect(retirada.entregaPortal).toMatchObject({modalidade:'RETIRADA',frete:'0',endereco:'Rua Retirada QA, 1'});expect(retirada.endereco).toBeNull();
+  await entrega.salvar(a.e.id,gestor.id,{revisao:1,configuracao:{...config,regioes:[{...regiao,gratisAPartirCentavos:1500}]}});
+  await expect(svc.enviarPedido(c,{...d,modalidade:'ENTREGA',chave:randomUUID(),confirmacao:comFrete.confirmacao})).rejects.toMatchObject({status:409});
+  const gratis=await svc.revisarPedido(c,{...d,modalidade:'ENTREGA'});expect(gratis.entregaPortal).toMatchObject({frete:'0',total:'15'});
+
   await expect(svc.revisarPedido(c,{...d,enderecoId:randomUUID()})).rejects.toMatchObject({status:400});
   await expect(svc.revisarPedido(c,{...d,pagamento:'PRAZO'})).rejects.toMatchObject({status:400});
   await expect(svc.revisarPedido({...c,empresaId:b.e.id},d)).rejects.toMatchObject({status:401});
@@ -525,8 +541,8 @@ describe('Comercial atacado: API real e isolamento',()=>{
   await db.tabelaPrecoAtacado.update({where:{id:tabela.id},data:{revisao:{increment:1}}});
   await expect(svc.enviarPedido(c,{...d,chave,confirmacao:r.confirmacao})).rejects.toMatchObject({status:409});
   expect(await db.pedidoAtacado.count({where:{empresaId:a.e.id}})).toBe(0);
-  const revisado=await svc.revisarPedido(c,d);expect(revisado.total).toBe('18');
-  const envio={...d,chave,confirmacao:revisado.confirmacao};
+  const revisado=await svc.revisarPedido(c,{...d,modalidade:'ENTREGA'});expect(revisado.total).toBe('18');
+  const envio={...d,modalidade:'ENTREGA',chave,confirmacao:revisado.confirmacao};
   const criado=await svc.enviarPedido(c,envio);
   expect(criado).toMatchObject({status:'RASCUNHO',total:'18',repetido:false});
   expect(await svc.enviarPedido(c,envio)).toMatchObject({id:criado.id,repetido:true});
@@ -545,7 +561,7 @@ describe('Comercial atacado: API real e isolamento',()=>{
   expect((await request(app.getHttpServer()).post('/atacado/pedidos/'+criado.id+'/aprovar').set(a.h).send({revisao:0,depositoId:'principal-'+a.e.id,horas:24})).status).toBe(409);
   expect((await db.pedidoAtacado.findUniqueOrThrow({where:{id:criado.id}})).status).toBe('RASCUNHO');
   const meus=await svc.listarPedidos(c);expect(meus.total).toBe(1);expect(meus.itens[0]).toMatchObject({id:criado.id,podeCancelar:true});
-  const detalhe=await svc.detalhe(c,criado.id);expect(detalhe.itens[0]).toMatchObject({produtoId:p.id,quantidade:3,total:'18'});expect(detalhe.enderecoEntrega).toBe('Rua QA, 100');expect(detalhe).not.toHaveProperty('condicoes');expect(detalhe.itens[0]).not.toHaveProperty('snapshot');
+  const detalhe=await svc.detalhe(c,criado.id);expect(detalhe.itens[0]).toMatchObject({produtoId:p.id,quantidade:3,total:'18'});expect(detalhe.enderecoEntrega).toBe('Rua QA, 100');expect(detalhe.entregaPortal).toMatchObject({modalidade:'ENTREGA',frete:'0',total:'18'});expect(detalhe).not.toHaveProperty('condicoes');expect(detalhe.itens[0]).not.toHaveProperty('snapshot');
   const outro=await contas.solicitar(a.e.id,{nome:'Outro comprador QA',email:'checkout-vizinho@example.invalid'});
   await contas.confirmarEmail(a.e.id,outro.tokenEntrega,senha);
   const outraConta=await contas.aprovar(a.e.id,gestor.id,outro.conta.id,perfil.id,1);

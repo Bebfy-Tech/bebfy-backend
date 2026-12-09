@@ -23,7 +23,7 @@ const dadosEndereco=z.object({
 }).strict();
 const revisaoDto=z.object({revisao:z.number().int().nonnegative().max(2147483646)}).strict();
 const selectConta={id:true,nome:true,email:true,telefone:true,revisao:true,tipoPessoaSolicitado:true,nomeComercial:true} as const;
-const selectEndereco={id:true,nome:true,endereco:true,ativo:true,atualizadoEm:true} as const;
+const selectEndereco={id:true,nome:true,endereco:true,cep:true,ativo:true,atualizadoEm:true} as const;
 @Injectable()
 export class PortalB2BPerfilService{
  constructor(private readonly db:PrismaService,private readonly comercial:ComercialService){}
@@ -71,7 +71,7 @@ export class PortalB2BPerfilService{
    const anterior=id?await tx.enderecoClienteB2B.findFirst({where:{...where,id,ativo:true},select:{id:true}}):null;
    if(id&&!anterior)throw new NotFoundException('Endereço não encontrado.');
    if(!id&&await tx.enderecoClienteB2B.count({where})>=100)throw new BadRequestException('Limite de 100 endereços por cliente.');
-   const atual=anterior?await tx.enderecoClienteB2B.update({where:{id:anterior.id},data:{nome:d.nome,endereco},select:selectEndereco}):await tx.enderecoClienteB2B.create({data:{...where,nome:d.nome,endereco},select:selectEndereco});
+   const atual=anterior?await tx.enderecoClienteB2B.update({where:{id:anterior.id},data:{nome:d.nome,endereco,cep},select:selectEndereco}):await tx.enderecoClienteB2B.create({data:{...where,nome:d.nome,endereco,cep},select:selectEndereco});
    const p=await tx.perfilClienteB2B.update({where:{empresaId_id:{empresaId:c.empresaId,id:c.perfilId}},data:{revisao:{increment:1}},select:{revisao:true}});
    await tx.logAuditoria.create({data:{empresaId:c.empresaId,entidade:'EnderecoClienteB2B',entidadeId:atual.id,acao:anterior?'EDITAR_ENDERECO_PORTAL':'CRIAR_ENDERECO_PORTAL',detalhes:JSON.stringify({compradorId:c.compradorId,perfilId:c.perfilId})}});
    return {revisao:p.revisao,endereco:atual};
