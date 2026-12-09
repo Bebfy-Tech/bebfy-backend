@@ -142,3 +142,6 @@ Filtro opcional somenteOfertas=true no catálogo, aplicado no PostgreSQL antes d
 
 ### 50.8d.1 — composição administrativa de combos
 Combos de 2 a 20 produtos distintos, quantidades em unidades de estoque, desconto percentual uniforme, tabela comercial e vigência. Relações compostas impedem referências entre empresas; revisão e auditoria; validação de margem por componente no cadastro. Configuração administrativa somente: ainda não publica nem aplica combos ao carrinho, não reserva estoque. Próxima rodada: escolha explícita do combo, não acumulação, snapshot e revalidação, devoluções e testes. Gate preservado.
+
+### 50.8d.2a — motor de cotação de combos
+Calcula quantidade de cada componente no servidor, escopo empresa/tabela do comprador, revisão e vigência, publicação, faixa de preço e proteção de margem individual. Sem acúmulo de promoção individual: aplica apenas o desconto do combo. Projeção sem custos, sem reserva ou alteração de carrinho. Rota privada POST combos/cotar, somente prévia. A persistência de seleção, revisão de pedido, aprovação, devolução e UI de compra ainda não estão liberadas. Gate preservado.

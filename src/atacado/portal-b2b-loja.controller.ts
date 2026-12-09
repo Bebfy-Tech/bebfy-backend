@@ -102,6 +102,12 @@ export class PortalB2BLojaController{
  @UseGuards(PortalB2BCompradorGuard)
  @Header('Cache-Control','private, no-store')
  enderecos(@Req() req:ReqPortal){return this.perfil.enderecos(req.compradorPortal);}
+ @Post('combos/cotar')
+ @HttpCode(200)
+ @UseGuards(PortalB2BCompradorGuard)
+ @Header('Cache-Control','private, no-store')
+ @Throttle({strict:{limit:20,ttl:60000}})
+ cotarCombo(@Req() req:ReqPortal,@Body() body:unknown){return this.carrinho.cotarCombo(req.compradorPortal,body,this.token(req));}
  @Get('carrinho')
  @UseGuards(PortalB2BCompradorGuard)
  @Header('Cache-Control','private, no-store')

@@ -1,3 +1,5 @@
+import {expandirCombo,exigirComposicaoCombo} from './combo-portal-regras';
+import type {SelecaoCombo,LinhaCombo} from './combo-portal-regras';
 import {BadRequestException,ConflictException,Injectable,NotFoundException} from '@nestjs/common';
 import {Prisma} from '@prisma/client';
 import {PrismaService} from '../core/prisma/prisma.service';
@@ -29,6 +31,18 @@ export class ComercialService {
   if(rows.length>1)throw new ConflictException('Condições promocionais conflitantes.');
   const p=rows[0],r=await this.calcular(tx,e,{...d,descontoPercentual:p?p.descontoBps/100:0});
   return {...r,...(p?{promocao:{id:p.id,revisao:p.revisao,nome:p.nome,descontoBps:p.descontoBps,inicio:p.inicio.toISOString().slice(0,10),fim:p.fim.toISOString().slice(0,10)}}:{})};
+ }
+ async calcularComboPortal(tx:Tx,e:number,tabelaId:string,selecao:SelecaoCombo,dia=diaComercial(),esperadas?:LinhaCombo[]){
+  const p=await tx.comboPortalB2B.findFirst({where:{empresaId:e,tabelaId,id:selecao.id,revisao:selecao.revisao,ativo:true,inicio:{lte:dia},fim:{gte:dia}},include:{itens:true}});
+  if(!p)throw new ConflictException('Combo alterado, encerrado ou indisponível. Selecione novamente.');
+  const linhas=expandirCombo(p.itens,selecao.quantidade);
+  if(esperadas)exigirComposicaoCombo(linhas,esperadas);
+  const autorizados=await tx.produto.count({where:{empresaId:e,id:{in:linhas.map(i=>i.produtoId)},ativo:true,portalPublicado:true,ncm:{equals:this.db.produto.fields.portalNcmRevisado},faixasPreco:{some:{empresaId:e,tabelaId,minimoUnidades:1}}}});
+  if(autorizados!==linhas.length)throw new ConflictException('Componente do combo indisponível.');
+  const combo={...selecao,nome:p.nome,descontoBps:p.descontoBps,inicio:p.inicio.toISOString().slice(0,10),fim:p.fim.toISOString().slice(0,10)};
+  const precos=[];
+  for(const linha of linhas)precos.push({...await this.calcular(tx,e,{...linha,tabelaId,descontoPercentual:p.descontoBps/100}),combo});
+  return {combo,linhas,precos};
  }
  async duplicar(e:number,ator:string,id:string,rev:number,nome:string){return this.serial(async tx=>{
   const t=await this.tabela(tx,e,id);if(t.revisao!==rev)throw new ConflictException('Tabela alterada.');

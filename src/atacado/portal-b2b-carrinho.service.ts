@@ -1,3 +1,4 @@
+import {selecaoComboDto} from './combo-portal-regras';
 import {BadRequestException,ConflictException,ForbiddenException,Injectable,NotFoundException,UnauthorizedException} from '@nestjs/common';
 import {Prisma} from '@prisma/client';
 import {z} from 'zod';
@@ -245,6 +246,21 @@ export class PortalB2BCarrinhoService{
    const row=await tx.carrinhoCompradorPortal.findUnique({where:{empresaId_compradorId:{empresaId:c.empresaId,compradorId:c.compradorId}},select:{revisao:true,itens:true}});
    const cotacao=await this.cotar(tx,c,perfil,linhas);
    return {...cotacao,revisaoCarrinho:row?.revisao??0,carrinhoPossuiItens:validarItens(row?.itens??[]).length>0,aviso:'Revise os preços e itens atuais antes de adicioná-los ao carrinho.'};
+  },{isolationLevel:Prisma.TransactionIsolationLevel.RepeatableRead,timeout:20000});
+ }
+ // Read-only preview, scoped to the authenticated buyer's current commercial table.
+ // Do not publish a purchasable combo until cart persistence and approval are integrated.
+ async cotarCombo(c:Contexto,body:unknown,tokenHttp?:string){
+  const v=selecaoComboDto.safeParse(body);if(!v.success)throw new BadRequestException('Seleção de combo inválida.');
+  return this.db.$transaction(async tx=>{
+   if(tokenHttp!==undefined)await exigirSessaoPortalTx(tx,c,tokenHttp);
+   const perfil=await this.perfil(tx,c);
+   try{
+    const r=await this.comercial.calcularComboPortal(tx,c.empresaId,perfil.tabelaId,v.data);
+    const itens=r.precos.map(i=>({produtoId:i.produtoId,nome:i.produtoNome,unidades:i.unidades,bruto:i.bruto.toString(),total:i.total.toString(),economia:i.descontoValor.toString()}));
+    const somar=(campo:'bruto'|'total'|'economia')=>itens.reduce((n,i)=>n.plus(i[campo]),new Prisma.Decimal(0)).toString();
+    return {combo:r.combo,itens,bruto:somar('bruto'),total:somar('total'),economia:somar('economia'),somentePrevia:true,aviso:'Prévia em homologação. Não reserva estoque nem permite comprar o combo.'};
+   }catch(err){if(err instanceof BadRequestException||err instanceof NotFoundException||err instanceof ConflictException)throw new ConflictException('Combo indisponível nas condições comerciais atuais.');throw err;}
   },{isolationLevel:Prisma.TransactionIsolationLevel.RepeatableRead,timeout:20000});
  }
  async consultar(c:Contexto){
