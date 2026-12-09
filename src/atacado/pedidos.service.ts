@@ -12,20 +12,20 @@ import type {OrcamentoDto} from './pedidos.dto';
 import {calcularEntregaPortalTx,snapshotEntregaPortal,confirmarVagaRetiradaTx,exigirDepositoRetiradaTx} from './portal-b2b-entrega.service';
 type Tx=Prisma.TransactionClient;
 const json=(x:unknown):Prisma.InputJsonValue=>JSON.parse(JSON.stringify(x));
-type ItemSnapshot={produtoId:number;produtoNome:string;embalagemId:string|null;embalagemNome:string;quantidade:number;fator:number;unidades:number;total:string;precoUnitario:string;descontoPercentual:string};
+type ItemSnapshot={produtoId:number;produtoNome:string;embalagemId:string|null;embalagemNome:string;quantidade:number;fator:number;unidades:number;total:string;precoUnitario:string;descontoPercentual:string;promocao?:{id:string;revisao:number;nome:string;descontoBps:number;inicio:string;fim:string}};
 @Injectable()
 export class PedidosService{
  constructor(private readonly db:PrismaService,private readonly comercial:ComercialService){}
  private async permitido(tx:Tx,e:number){const m=await consultarModulos(tx,e);if(!m.PEDIDOS_ATACADO)throw new ForbiddenException('Pedidos de atacado indisponíveis.');return m}
  private async perfil(tx:Tx,e:number,id:string){const p=await tx.perfilClienteB2B.findFirst({where:{empresaId:e,id,ativo:true,cliente:{ativo:true}},include:{cliente:{select:{nome:true}},vendedor:{include:{funcionario:{select:{nome:true,ativo:true}}}}}});if(!p||!p.tabelaId)throw new BadRequestException('Perfil ativo com tabela de preços é obrigatório.');if(p.vendedorId&&(!p.vendedor?.ativo||!p.vendedor.funcionario.ativo))throw new BadRequestException('Vendedor vinculado indisponível.');return p}
- private async calcular(tx:Tx,e:number,d:OrcamentoDto){
+ private async calcular(tx:Tx,e:number,d:OrcamentoDto,portal=false,diaPreco=diaComercial()){
   const m=await this.permitido(tx,e),p=await this.perfil(tx,e,d.perfilId);
   if(new Set(d.itens.map(i=>i.produtoId)).size!==d.itens.length)throw new BadRequestException('Informe cada produto uma única vez.');
   const validadeAte=dataComercial(d.validadeAte),hoje=diaComercial();
   if(validadeAte<hoje||validadeAte.getTime()>hoje.getTime()+90*86400000)throw new BadRequestException('Validade deve estar entre hoje e 90 dias.');
   if(d.pagamento==='PRAZO'&&(!m.CREDITO_B2B||p.prazoDias<1))throw new BadRequestException('Venda a prazo indisponível.');
-  const itens=[] as Awaited<ReturnType<ComercialService['calcular']>>[];
-  for(const item of d.itens)itens.push(await this.comercial.calcular(tx,e,{...item,tabelaId:p.tabelaId!}));
+  const itens=[] as Awaited<ReturnType<ComercialService['calcularPortal']>>[];
+  for(const item of d.itens)itens.push(portal?await this.comercial.calcularPortal(tx,e,{produtoId:item.produtoId,embalagemId:item.embalagemId,quantidade:item.quantidade,tabelaId:p.tabelaId!},diaPreco):await this.comercial.calcular(tx,e,{...item,tabelaId:p.tabelaId!}));
   const total=itens.reduce((v,i)=>v.plus(i.total),new Prisma.Decimal(0));
   if(total.lt(p.pedidoMinimo)||total.gt('9999999999999999.99'))throw new BadRequestException('Total fora dos limites comerciais.');
   const endereco=d.enderecoId?await tx.enderecoClienteB2B.findFirst({where:{empresaId:e,perfilId:p.id,id:d.enderecoId,ativo:true}}):null;
@@ -36,8 +36,8 @@ export class PedidosService{
   return {perfilId:p.id,validadeAte,itens:json(linhas),condicoes:json(condicoes),total,observacao:d.observacao};
  }
  // Internal transaction helpers for the portal. Never accept precomputed values from HTTP.
- async calcularSolicitacaoPortalTx(tx:Tx,e:number,d:OrcamentoDto,modalidade?:'ENTREGA'|'RETIRADA',horarioRetiradaSolicitado?:string){
-  const dados=await this.calcular(tx,e,d);
+ async calcularSolicitacaoPortalTx(tx:Tx,e:number,d:OrcamentoDto,modalidade?:'ENTREGA'|'RETIRADA',horarioRetiradaSolicitado?:string,diaPreco=diaComercial()){
+  const dados=await this.calcular(tx,e,d,true,diaPreco);
   if(modalidade){
    const endereco=d.enderecoId?await tx.enderecoClienteB2B.findFirst({where:{empresaId:e,perfilId:d.perfilId,id:d.enderecoId,ativo:true},select:{endereco:true,cep:true}}):null;
    const entregaPortal=await calcularEntregaPortalTx(tx,e,modalidade,endereco,dados.total,horarioRetiradaSolicitado);
@@ -155,7 +155,9 @@ export class PedidosService{
     await travarProduto(tx,e,i.produtoId);
     if(origemPortal&&!await tx.produto.findFirst({where:{empresaId:e,id:i.produtoId,ativo:true,portalPublicado:true,ncm:{equals:this.db.produto.fields.portalNcmRevisado}},select:{id:true}}))throw new ConflictException('Produto não disponível no portal. Revise o pedido.');
     const snap=i.snapshot as unknown as ItemSnapshot;
-    const atual=await this.comercial.calcular(tx,e,{tabelaId:tabela.id,produtoId:i.produtoId,embalagemId:snap.embalagemId,quantidade:snap.quantidade,descontoPercentual:Number(snap.descontoPercentual)});
+    const entrada={tabelaId:tabela.id,produtoId:i.produtoId,embalagemId:snap.embalagemId,quantidade:snap.quantidade};
+    const atual=origemPortal?await this.comercial.calcularPortal(tx,e,entrada):await this.comercial.calcular(tx,e,{...entrada,descontoPercentual:Number(snap.descontoPercentual)});
+    if(origemPortal){const promo='promocao' in atual?atual.promocao:undefined;if(JSON.stringify(promo??null)!==JSON.stringify(snap.promocao??null))throw new ConflictException('Promoção alterada ou encerrada. Gere nova solicitação.');}
     if(atual.unidades!==i.unidades||!atual.total.eq(i.total))throw new ConflictException('Preço ou embalagem alterados.');
     const where={empresaId:e,depositoId:dep.id,produtoId:i.produtoId};
     const saldo=await tx.saldoDeposito.findFirst({where});

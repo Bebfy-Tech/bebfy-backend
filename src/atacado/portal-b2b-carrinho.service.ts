@@ -22,7 +22,8 @@ const itens=z.array(item).max(100).refine(v=>new Set(v.map(i=>i.produtoId)).size
 const salvarDto=z.object({revisao:z.number().int().min(0).max(2147483646),itens}).strict();
 const autorizarTerceiroDto=z.object({revisao:z.number().int().min(0).max(2147483646),nome:nomeRetiradaDto.nullable()}).strict();
 const cancelarDto=z.object({revisao:z.number().int().min(0).max(2147483646),motivo:z.string().trim().min(3).max(500)}).strict();
-const snapshotItem=item.extend({produtoNome:z.string(),embalagemNome:z.string(),unidades:z.number().int().positive(),precoUnitario:z.string(),total:z.string()}).strip();
+const promocaoSnapshot=z.object({id:z.string(),revisao:z.number().int(),nome:z.string(),descontoBps:z.number().int().min(1).max(9900),inicio:z.string(),fim:z.string()}).strict();
+const snapshotItem=item.extend({promocao:promocaoSnapshot.optional(),bruto:z.string().optional(),descontoValor:z.string().optional(),produtoNome:z.string(),embalagemNome:z.string(),unidades:z.number().int().positive(),precoUnitario:z.string(),total:z.string()}).strip();
 const snapshotCondicoes=z.object({enderecoNome:z.string().nullable(),enderecoEntrega:z.string().nullable(),pagamento:z.enum(['AVISTA','PRAZO']),prazoDias:z.number().int().nonnegative(),entregaPortal:snapshotEntregaPortal.optional()}).strip();
 const resumoPedido={id:true,status:true,faseOperacional:true,revisao:true,total:true,criadoEm:true,atualizadoEm:true,expedidoEm:true} as const;
 const acompanhamentoPedido={...resumoPedido,condicoes:true,retiradaRecebedor:true,carregamentoEm:true,reservaAte:true} as const;
@@ -65,7 +66,7 @@ export class PortalB2BCarrinhoService{
   if(!perfil.tabelaId)throw new ForbiddenException('Condições comerciais indisponíveis.');
   return {...perfil,tabelaId:perfil.tabelaId};
  }
- private async cotar(tx:Tx,c:Contexto,perfil:Awaited<ReturnType<PortalB2BCarrinhoService['perfil']>>,linhas:Linha[]){
+ private async cotar(tx:Tx,c:Contexto,perfil:Awaited<ReturnType<PortalB2BCarrinhoService['perfil']>>,linhas:Linha[],diaPreco=diaComercial()){
   const tabela=await tx.tabelaPrecoAtacado.findFirst({where:{empresaId:c.empresaId,id:perfil.tabelaId},select:{id:true,ativo:true,vigenciaInicio:true,vigenciaFim:true,revisao:true}});
   if(!tabela)throw new ForbiddenException('Condições comerciais indisponíveis.');
   exigirVigencia(tabela);
@@ -76,9 +77,9 @@ export class PortalB2BCarrinhoService{
   for(const linha of linhas){
    if(!ids.has(linha.produtoId)){resultado.push({...linha,situacao:'INDISPONIVEL' as const});continue;}
    try{
-    const r=await this.comercial.calcular(tx,c.empresaId,{...linha,tabelaId:tabela.id,descontoPercentual:0});
+    const r=await this.comercial.calcularPortal(tx,c.empresaId,{...linha,tabelaId:tabela.id},diaPreco);
     total=total.plus(r.total);
-    resultado.push({...linha,situacao:'COTADO' as const,nome:r.produtoNome,embalagemNome:r.embalagemNome,unidades:r.unidades,precoUnitario:r.precoUnitario.toString(),precoEmbalagem:r.precoEmbalagem.toString(),total:r.total.toString()});
+    resultado.push({...linha,situacao:'COTADO' as const,nome:r.produtoNome,embalagemNome:r.embalagemNome,unidades:r.unidades,precoUnitario:r.precoUnitario.toString(),precoEmbalagem:r.precoEmbalagem.toString(),total:r.total.toString(),...(r.promocao?{promocao:r.promocao,bruto:r.bruto.toString(),descontoValor:r.descontoValor.toString()}:{})});
    }catch(err){
     if(!(err instanceof BadRequestException||err instanceof NotFoundException))throw err;
     // Do not disclose margin/cost or other internal validation details.
@@ -93,7 +94,8 @@ export class PortalB2BCarrinhoService{
   const row=await tx.carrinhoCompradorPortal.findUnique({where:{empresaId_compradorId:{empresaId:c.empresaId,compradorId:c.compradorId}}});
   if(!row||row.revisao!==d.revisao)throw new ConflictException('Carrinho alterado. Atualize a consulta.');
   const linhas=validarItens(row.itens);
-  const cotacao=await this.cotar(tx,c,perfil,linhas);
+  const diaPreco=diaComercial();
+  const cotacao=await this.cotar(tx,c,perfil,linhas,diaPreco);
   if(!cotacao.minimoAtingido||cotacao.total===null)throw new BadRequestException('Revise os itens e o pedido mínimo.');
   if(d.horarioRetiradaSolicitado&&d.modalidade!=='RETIRADA')throw new BadRequestException('Agendamento exclusivo para retirada.');
   if(d.modalidade==='RETIRADA'&&d.enderecoId!==null)throw new BadRequestException('Retirada não aceita endereço de entrega.');
@@ -104,7 +106,7 @@ export class PortalB2BCarrinhoService{
   const validadeAte=new Date(diaComercial().getTime()+86400000).toISOString().slice(0,10);
   let dados:Awaited<ReturnType<PedidosService['calcularSolicitacaoPortalTx']>>;
   try{
-   dados=await this.pedidos.calcularSolicitacaoPortalTx(tx,c.empresaId,{perfilId:c.perfilId,enderecoId:d.enderecoId,validadeAte,pagamento:d.pagamento,observacao:d.observacao,itens:linhas.map(i=>({...i,descontoPercentual:0}))},d.modalidade,d.horarioRetiradaSolicitado);
+   dados=await this.pedidos.calcularSolicitacaoPortalTx(tx,c.empresaId,{perfilId:c.perfilId,enderecoId:d.enderecoId,validadeAte,pagamento:d.pagamento,observacao:d.observacao,itens:linhas.map(i=>({...i,descontoPercentual:0}))},d.modalidade,d.horarioRetiradaSolicitado,diaPreco);
   }catch(err){
    if(err instanceof BadRequestException||err instanceof NotFoundException)throw new BadRequestException('Condições comerciais indisponíveis. Revise o pedido.');
    throw err;
@@ -196,7 +198,7 @@ export class PortalB2BCarrinhoService{
     const snap=snapshotItem.safeParse(i.snapshot);
     if(!snap.success)throw new ConflictException('Detalhes do item indisponíveis.');
     const s=snap.data;
-    return {produtoId:i.produtoId,nome:s.produtoNome,embalagemId:s.embalagemId??null,embalagemNome:s.embalagemNome,quantidade:s.quantidade,unidades:i.unidades,precoUnitario:s.precoUnitario,total:i.total.toString()};
+    return {produtoId:i.produtoId,nome:s.produtoNome,embalagemId:s.embalagemId??null,embalagemNome:s.embalagemNome,quantidade:s.quantidade,unidades:i.unidades,precoUnitario:s.precoUnitario,total:i.total.toString(),...(s.promocao?{promocao:s.promocao,bruto:s.bruto,descontoValor:s.descontoValor}:{})};
    });
    return {...p,total:p.total.toString(),...cond.data,terceiroRetiradaAutorizado:cond.data.entregaPortal?.modalidade==='RETIRADA'?terceiroAutorizado(condicoes):null,podeAutorizarTerceiro:cond.data.entregaPortal?.modalidade==='RETIRADA'&&permiteAutorizarTerceiro({...p,reservaAte}),codigoRetirada:cond.data.entregaPortal?.modalidade==='RETIRADA'?codigoRetirada(c.empresaId,{...p,carregamentoEm,reservaAte}):null,acompanhamentoRetirada:acompanhamentoRetirada({...p,condicoes,retiradaRecebedor,carregamentoEm,reservaAte},new Date()),retiradaConfirmada:!!retiradaRecebedor&&p.status==='EXPEDIDO',observacao:orcamento.observacao,validadeAte:orcamento.validadeAte,itens:linhas,podeCancelar:p.status==='RASCUNHO'&&p.faseOperacional==='AGUARDANDO'};
   },{isolationLevel:Prisma.TransactionIsolationLevel.RepeatableRead});

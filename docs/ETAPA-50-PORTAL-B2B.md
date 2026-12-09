@@ -130,3 +130,6 @@ Jornada de retirada usa login, carrinho, revisão e envio HTTP reais com guards 
 
 ## 50.8a — cadastro de promoções por produto e tabela
 Base administrativa com vigência inclusiva, desconto em pontos-base, revisão, auditoria, escopo de empresa, validação de publicação e limite de desconto da tabela. Promoções sobrepostas ativas são recusadas. Cadastro não altera preços, carrinho ou pedidos nesta subetapa; próxima rodada integra margem e preço transacional em todas as etapas. Gate PORTAL_B2B preservado. CI pendente.
+
+### 50.8b — preço promocional transacional
+Desconto automático por tabela/produto e dia comercial, sem acúmulo com desconto manual; política de margem e limite do motor comercial permanece obrigatória. Carrinho, revisão, snapshot e aprovação revalidam campanha; mudanças invalidam a confirmação ou exigem nova solicitação. Pedidos já aprovados conservam valores. Teste de integração acrescentado. Vitrine ainda usa preços de tabela até 50.8c. Gate de produção preservado.
