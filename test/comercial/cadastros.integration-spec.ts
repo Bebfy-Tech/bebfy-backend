@@ -655,7 +655,7 @@ describe('Comercial atacado: API real e isolamento',()=>{
   const comprador=await contas.aprovar(a.e.id,gestor.id,solicitacao.conta.id,perfil.id,1);
   const ctx={empresaId:a.e.id,compradorId:comprador.id,perfilId:perfil.id};
   const padrao=(await entrega.consultar(a.e.id,gestor.id)).configuracao;
-  await entrega.salvar(a.e.id,gestor.id,{revisao:0,configuracao:{...padrao,retiradaAtiva:true,agendamentoRetiradaAtivo:true,preparacaoRetiradaMinutos:45,enderecoRetirada:'Rua QA, 1',horariosRetirada:[{dia:1,inicio:'08:00',fim:'18:00'}]}});
+  await entrega.salvar(a.e.id,gestor.id,{revisao:0,configuracao:{...padrao,depositoRetiradaId:depositoId,retiradaAtiva:true,agendamentoRetiradaAtivo:true,preparacaoRetiradaMinutos:45,enderecoRetirada:'Rua QA, 1',horariosRetirada:[{dia:1,inicio:'08:00',fim:'18:00'}]}});
   await carrinho.salvar(ctx,{revisao:0,itens:[{produtoId:produto.id,embalagemId:null,quantidade:2}]});
   const dadosPedido={revisao:1,enderecoId:null,pagamento:'PRAZO',observacao:null,modalidade:'RETIRADA'};
   await expect(carrinho.revisarPedido(ctx,{...dadosPedido,horarioRetiradaSolicitado:'2020-01-01T08:00'})).rejects.toMatchObject({status:400});
@@ -684,18 +684,24 @@ describe('Comercial atacado: API real e isolamento',()=>{
   expect(JSON.stringify(bloqueio.body)).toContain('Modalidade ainda em homologação');
   expect((await saldo()).reservada).toBe(0);
   expect(await titulo()).toBeNull();
-  // QA only: stage a valid reservation on the disposable database, after asserting
-  // the production approval gate. The subsequent handoff uses real HTTP endpoints.
-  const pedido=await db.$transaction(async tx=>{
-   await tx.saldoDeposito.update({where:{empresaId_depositoId_produtoId:where},data:{reservada:{increment:2}}});
-   return tx.pedidoAtacado.update({where:{id},data:{status:'RESERVADO',depositoId,reservaAte:new Date(Date.now()+86400000),revisao:{increment:1}},include:{itens:true}});
-  });
+  // Real approval and reservation on the disposable database only.
+  const agenda=ok(await post('/atacado/pedidos/'+id+'/confirmar-agenda-retirada',{revisao:0}));
+  let pedido;
+  vi.stubEnv('BEBFY_HOMOLOGAR_RETIRADA','true');
+  try{
+   const r=await post('/atacado/pedidos/'+id+'/aprovar',{revisao:agenda.revisao,depositoId,horas:168});
+   ok(r);
+   pedido=await db.pedidoAtacado.findUniqueOrThrow({where:{id},include:{itens:true}});
+   expect(pedido.status).toBe('RESERVADO');
+   expect((await saldo()).reservada).toBe(2);
+   expect(await titulo()).toBeNull();
+  }finally{vi.unstubAllEnvs()}
   expect((await carrinho.detalhe(ctx,id)).acompanhamentoRetirada?.situacao).toBe('EM_PREPARACAO');
   const itemId=pedido.itens[0].id,op='/atacado/operacao/'+id;
   await db.acessoDeposito.create({data:{empresaId:a.e.id,depositoId,funcionarioId:a.operador.id,permissoes:['CONSULTAR','AJUSTAR']}});
   const agir=async(acao:string,revisao:number,h=a.h,extra:object={})=>ok(await post(op+'/acao',{acao,revisao,...extra},h));
   const fila='/atacado/operacao?modalidade=RETIRADA';
-  expect(ok(await get(fila+'&fase=AGUARDANDO'),200)).toMatchObject({total:1,contagens:{AGUARDANDO:1,PRONTO:0},itens:[{id,horarioRetiradaSolicitado,vagaConfirmada:false}]});
+  expect(ok(await get(fila+'&fase=AGUARDANDO'),200)).toMatchObject({total:1,contagens:{AGUARDANDO:1,PRONTO:0},itens:[{id,horarioRetiradaSolicitado,vagaConfirmada:true}]});
   expect(ok(await get(fila,b.h),200).total).toBe(0);
   expect(ok(await get(fila,a.op),200).total).toBe(1);
   expect(ok(await get('/atacado/operacao?modalidade=ENTREGA'),200).total).toBe(0);
@@ -767,8 +773,8 @@ describe('Comercial atacado: API real e isolamento',()=>{
   expect(await db.movimentacaoEstoque.count({where:{empresaId:a.e.id,produtoId:produto.id,tipo:'SAIDA_VENDA',motivo:'Expedição de atacado '+id}})).toBe(1);
   const detalhe=await carrinho.detalhe(ctx,id);expect(detalhe).not.toHaveProperty('retiradaRecebedor');expect(detalhe.acompanhamentoRetirada?.situacao).toBe('RETIRADO');expect(detalhe.codigoRetirada).toBeNull();
   const avisos=await carrinho.notificacoes(ctx);
-  expect(avisos.total).toBe(4);expect(avisos.naoLidas).toBe(3);
-  expect(avisos.itens.map(n=>n.tipo).sort()).toEqual(['EM_PREPARACAO','PEDIDO_RECEBIDO','PEDIDO_RETIRADO','PRONTO_RETIRADA'].sort());
+  expect(avisos.total).toBe(6);expect(avisos.naoLidas).toBe(5);
+  expect(avisos.itens.map(n=>n.tipo).sort()).toEqual(['EM_PREPARACAO','PEDIDO_RECEBIDO','PEDIDO_RETIRADO','PRONTO_RETIRADA','VAGA_CONFIRMADA','PEDIDO_APROVADO'].sort());
   expect(JSON.stringify(avisos)).not.toContain(prontoDetalhe.codigoRetirada);
   expect(JSON.stringify(avisos)).not.toContain('Recebedor QA');expect(detalhe.podeAutorizarTerceiro).toBe(false);
   await expect(carrinho.autorizarTerceiro(ctx,id,{revisao:detalhe.revisao,nome:null})).rejects.toMatchObject({status:409});

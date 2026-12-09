@@ -9,7 +9,7 @@ import {escolherDeposito} from '../produtos/depositos/operacao-deposito';
 import {travarProduto} from '../produtos/lotes/rastreabilidade';
 import {lockEmpresaDepositos} from '../saas/depositos-entitlement';
 import type {OrcamentoDto} from './pedidos.dto';
-import {calcularEntregaPortalTx,snapshotEntregaPortal,confirmarVagaRetiradaTx} from './portal-b2b-entrega.service';
+import {calcularEntregaPortalTx,snapshotEntregaPortal,confirmarVagaRetiradaTx,exigirDepositoRetiradaTx} from './portal-b2b-entrega.service';
 type Tx=Prisma.TransactionClient;
 const json=(x:unknown):Prisma.InputJsonValue=>JSON.parse(JSON.stringify(x));
 type ItemSnapshot={produtoId:number;produtoNome:string;embalagemId:string|null;embalagemNome:string;quantidade:number;fator:number;unidades:number;total:string;precoUnitario:string;descontoPercentual:string};
@@ -128,6 +128,7 @@ export class PedidosService{
    }
    const dep=await escolherDeposito(tx,e,a,'VENDER',d.depositoId);
    await tx.$queryRaw`SELECT "id" FROM "Deposito" WHERE "empresaId"=${e} AND "id"=${dep.id} FOR UPDATE`;
+   const reservaAte=new Date(Date.now()+d.horas*3600000);
    const origemPortal=await tx.solicitacaoPedidoPortal.findUnique({where:{empresaId_pedidoId:{empresaId:e,pedidoId:p.id}},select:{comprador:{select:{situacao:true,perfilId:true}}}});
    if(origemPortal&&(origemPortal.comprador.situacao!=='ATIVO'||origemPortal.comprador.perfilId!==p.perfilId))throw new ConflictException('Comprador do portal indisponível.');
    const condPortal=p.condicoes as {entregaPortal?:unknown;enderecoId?:string|null;agendaRetiradaConfirmada?:string};
@@ -138,7 +139,17 @@ export class PedidosService{
     const atual=await calcularEntregaPortalTx(tx,e,snap.modalidade,endereco,subtotal,snap.horarioRetiradaSolicitado,!!snap.horarioRetiradaSolicitado&&condPortal.agendaRetiradaConfirmada===snap.horarioRetiradaSolicitado);
     if(JSON.stringify(atual)!==JSON.stringify(snap)||!p.total.eq(atual.total))throw new ConflictException('Condições de atendimento alteradas. Gere nova solicitação.');
     // Fail closed until freight refund and pickup handoff are integrated with the operational lifecycle.
-    if(snap.modalidade==='RETIRADA'||!new Prisma.Decimal(snap.frete).isZero())throw new ConflictException('Modalidade ainda em homologação operacional. Não é permitido reservar ou cobrar este pedido.');
+    const homologarRetirada=process.env.NODE_ENV==='test'&&process.env.BEBFY_HOMOLOGAR_RETIRADA==='true';
+    if(!new Prisma.Decimal(snap.frete).isZero()||snap.modalidade==='RETIRADA'&&!homologarRetirada)throw new ConflictException('Modalidade ainda em homologação operacional. Não é permitido reservar ou cobrar este pedido.');
+    if(snap.modalidade==='RETIRADA'){
+     await exigirDepositoRetiradaTx(tx,e,dep.id);
+     if(snap.horarioRetiradaSolicitado){
+      if(condPortal.agendaRetiradaConfirmada!==snap.horarioRetiradaSolicitado)throw new ConflictException('Confirme a vaga de retirada antes de aprovar.');
+      // The agenda currently uses Brasilia civil time (UTC-03:00).
+      const fim=new Date(snap.horarioRetiradaSolicitado+':00-03:00').getTime()+15*60000;
+      if(!Number.isFinite(fim)||reservaAte.getTime()<fim)throw new ConflictException('A reserva deve cobrir todo o intervalo de retirada.');
+     }
+    }
    }
    for(const i of p.itens){
     await travarProduto(tx,e,i.produtoId);
@@ -155,7 +166,6 @@ export class PedidosService{
     const upd=await tx.saldoDeposito.updateMany({where:{...where,quantidade:saldo.quantidade,reservada:saldo.reservada,avariada:saldo.avariada,quarentena:saldo.quarentena},data:{reservada:{increment:i.unidades}}});
     if(upd.count!==1)throw new ConflictException('Saldo alterado. Atualize o pedido.');
    }
-   const reservaAte=new Date(Date.now()+d.horas*3600000);
    const atual=await tx.pedidoAtacado.update({where:{id},data:{status:'RESERVADO',depositoId:dep.id,reservaAte,revisao:{increment:1}},include:{itens:true}});
    await this.comercial.audit(tx,e,a,'PedidoAtacado',id,'APROVAR_RESERVAR',{depositoId:dep.id,reservaAte,itens:p.itens.map(i=>({produtoId:i.produtoId,unidades:i.unidades}))});
    await notificarPedidoPortal(tx,e,id,atual.revisao,'PEDIDO_APROVADO');

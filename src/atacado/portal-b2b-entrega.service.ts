@@ -17,6 +17,7 @@ const regiao=z.object({id:z.string().uuid(),nome:z.string().trim().min(2).max(10
 import {horariosSolicitaveis,horarioSolicitadoDto,validarHorarioSolicitado} from './agenda-retirada-regras';
 const preparacaoMinutos=z.number().int().min(5).max(1440);
 const config=z.object({
+ depositoRetiradaId:z.string().trim().min(1).max(120).nullable().optional(),
  preparacaoRetiradaMinutos:preparacaoMinutos.nullable().optional(),agendamentoRetiradaAtivo:z.boolean().optional(),capacidadeRetiradaPorHorario:z.number().int().min(1).max(100).optional(),
  entregaAtiva:z.boolean(),retiradaAtiva:z.boolean(),
  enderecoRetirada:z.string().trim().max(500),instrucoes:z.string().trim().max(500),
@@ -56,6 +57,10 @@ export async function confirmarVagaRetiradaTx(tx:Tx,e:number,horario:string,ende
  const c=ler(row.configuracao);
  if(c.enderecoRetirada!==endereco||!horariosSolicitaveis(c).includes(horario))throw new ConflictException('Horário ou local de retirada indisponível.');
  if(((await ocupacaoAgenda(tx,e,[horario])).get(horario)??0)>=(c.capacidadeRetiradaPorHorario??5))throw new ConflictException('Capacidade do horário esgotada.');
+}
+export async function exigirDepositoRetiradaTx(tx:Tx,e:number,depositoId:string){
+ const row=await tx.configEntregaPortalB2B.findUnique({where:{empresaId:e}});
+ if(!row||ler(row.configuracao).depositoRetiradaId!==depositoId)throw new ConflictException('Selecione o depósito configurado para o local de retirada.');
 }
 export const modalidadePortal=z.enum(['ENTREGA','RETIRADA']);
 export const snapshotEntregaPortal=z.object({modalidade:modalidadePortal,revisao:z.number().int().positive(),regiaoId:z.string().uuid().nullable(),regiaoNome:z.string().nullable(),cep:cep.nullable(),endereco:z.string().max(500),subtotalProdutos:z.string(),frete:z.string(),total:z.string(),preparacaoRetiradaMinutos:preparacaoMinutos.optional(),horarioRetiradaSolicitado:horarioSolicitadoDto.optional()}).strict();
@@ -100,6 +105,7 @@ export class PortalB2BEntregaService{
   const d=validar(editar,body);
   return this.comercial.serial(async tx=>{
    await this.gestor(tx,e,ator);
+   if(d.configuracao.depositoRetiradaId&&!await tx.deposito.findFirst({where:{empresaId:e,id:d.configuracao.depositoRetiradaId,ativo:true,permiteVenda:true},select:{id:true}}))throw new BadRequestException('Depósito de retirada indisponível.');
    const atual=await this.consultarTx(tx,e);
    if(atual.revisao!==d.revisao)throw new ConflictException('Configuração alterada. Atualize a consulta.');
    const dados={configuracao:JSON.parse(JSON.stringify(d.configuracao)) as Prisma.InputJsonValue,atualizadoPor:ator};
