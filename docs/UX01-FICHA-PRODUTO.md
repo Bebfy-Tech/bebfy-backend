@@ -11,3 +11,11 @@ Frontend 08f3eab6e6824b61bf2746bf151dd32c540a9082: quatro abas (Geral, Estoque e
 ## Posição por depósito
 
 Estende GET /depositos/saldos com filtro opcional produtoId inteiro positivo, mantendo autorização, escopo de empresa, filtros e paginação existentes. Não altera regras de disponibilidade nem libera custos adicionais. A interface deve mostrar apenas os depósitos autorizados e saldos da API, sem inferir disponibilidade pelo saldo global. Validação deste lote pendente.
+
+## Validação da posição por depósito
+
+Backend 27f150d834fd1509dc5998a2a70a42895c447ad8, CI 48306072815 aprovado; frontend 03f36074bb4e7af5d37631f308db26d06ad9c474, CI 48306212574 e browser 48306212692 aprovados.
+
+## Histórico paginado
+
+A consulta gerencial passa a aceitar pagina (1 a 100000), limite (1 a 20) e dias (7, 30 ou 90 para varejo); defaults compatíveis com contrato anterior. Recebimentos continuam excluindo estornos, com ordem estável por data e id e total de registros. Janela de varejo não altera histórico de compras. Testes do novo lote pendentes. Consolidação de fornecedores e análise avançada de giro/atacado não estão concluídas; devem ser tratadas sem poluir a ficha, conforme padrão geral e central de relatórios.

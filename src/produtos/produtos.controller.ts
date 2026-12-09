@@ -136,8 +136,8 @@ export class ProdutosController {
 
   @ExigirPermissao('PRODUTOS_GERENCIAR')
   @Get(':id/ficha-gerencial')
-  fichaGerencial(@CurrentTenant() empresaId:number,@Param('id',ParseIntPipe) id:number,@Req() req:any){
-    return this.produtosService.fichaGerencial(empresaId,id,req.user.cargo);
+  fichaGerencial(@CurrentTenant() empresaId:number,@Param('id',ParseIntPipe) id:number,@Req() req:any,@Query('pagina',new DefaultValuePipe(1),ParseIntPipe) pagina:number,@Query('limite',new DefaultValuePipe(20),ParseIntPipe) limite:number,@Query('dias',new DefaultValuePipe(30),ParseIntPipe) dias:number){
+    return this.produtosService.fichaGerencial(empresaId,id,req.user.cargo,pagina,limite,dias);
   }
 
   @ExigirPermissao('PRODUTOS_GERENCIAR')

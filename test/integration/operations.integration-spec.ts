@@ -235,6 +235,13 @@ describe('API operacional: contratos integrados e segurança por empresa', () =>
     expect(desempenho.body.varejo).toMatchObject({linhas:1,quantidadeComercial:2,unidadesEstoqueConhecidas:2,linhasSemConversao:0});
     expect(Number(desempenho.body.varejo.valorBrutoItens)).toBe(22);
     expect(desempenho.body.periodo.dias).toBe(30);
+    const desempenho7=await request(server).get('/produtos/'+produtoId+'/ficha-gerencial?dias=7').set(headers());
+    expect(desempenho7.status).toBe(200);
+    expect(desempenho7.body.periodo.dias).toBe(7);
+    expect(desempenho7.body.varejo).toMatchObject({linhas:1,unidadesEstoqueConhecidas:2});
+    for(const filtros of ['dias=8','pagina=0','limite=21','limite=0']){
+      expect((await request(server).get('/produtos/'+produtoId+'/ficha-gerencial?'+filtros).set(headers())).status).toBe(400);
+    }
 
   });
 
@@ -355,6 +362,14 @@ describe('API operacional: contratos integrados e segurança por empresa', () =>
     const produtoFicha=await request(server).get('/produtos/'+produto.id+'/ficha-gerencial').set(headers());
     expect(produtoFicha.status,JSON.stringify(produtoFicha.body)).toBe(200);
     expect(produtoFicha.body.compras.total).toBe(2);
+    const pagina1=await request(server).get('/produtos/'+produto.id+'/ficha-gerencial?pagina=1&limite=1').set(headers());
+    const pagina2=await request(server).get('/produtos/'+produto.id+'/ficha-gerencial?pagina=2&limite=1').set(headers());
+    expect(pagina1.status).toBe(200);expect(pagina2.status).toBe(200);
+    expect(pagina1.body.compras).toMatchObject({total:2,pagina:1,limite:1});
+    expect(pagina2.body.compras).toMatchObject({total:2,pagina:2,limite:1});
+    expect(pagina1.body.compras.itens).toHaveLength(1);expect(pagina2.body.compras.itens).toHaveLength(1);
+    expect(pagina1.body.compras.itens[0].id).not.toBe(pagina2.body.compras.itens[0].id);
+    expect([...pagina1.body.compras.itens,...pagina2.body.compras.itens].map(i=>i.id)).toEqual(produtoFicha.body.compras.itens.map((i:any)=>i.id));
     expect(produtoFicha.body.compras.itens.every((i:any)=>i.unidades===6&&i.recebimento.compra.id===pedido.body.id&&i.recebimento.compra.fornecedorId===fornecedor.id)).toBe(true);
     const externa=await db.empresa.create({data:{nomeFantasia:'QA ficha externa',slug:'qa-ficha-'+randomUUID()}});
     const externo=await db.produto.create({data:{empresaId:externa.id,nome:'Produto externo'}});
