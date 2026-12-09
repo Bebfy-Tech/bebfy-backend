@@ -8,7 +8,7 @@ import {travarProduto} from '../produtos/lotes/rastreabilidade';
 import {definirDepositoOperacao} from '../produtos/depositos/operacao-deposito';
 import {aplicarCasco} from '../produtos/vasilhames/saldos';
 import {diaComercial} from './precos-regras';
-import {conferirDevolucao,calcularValorDevolucao} from './devolucao-atacado-regras';
+import {conferirDevolucao,calcularDevolucaoComFrete} from './devolucao-atacado-regras';
 import type {DevolucaoDto,LinhaExpedida,LinhaConferida} from './devolucao-atacado-regras';
 type Tx=Prisma.TransactionClient;
 const json=(v:unknown)=>JSON.parse(JSON.stringify(v)) as Prisma.InputJsonValue;
@@ -91,9 +91,9 @@ export class DevolucaoAtacadoService{
    const anterioresLinhas=anteriores.flatMap(x=>x.linhas as unknown as LinhaConferida[]);
    const expedidas=this.expedidas(p);
    const linhas=conferirDevolucao(expedidas,anterioresLinhas,d.linhas,diaComercial().toISOString().slice(0,10));
-   const valor=calcularValorDevolucao(expedidas,anterioresLinhas,linhas);
+   const ajuste=calcularDevolucaoComFrete(expedidas,anterioresLinhas,linhas,p.pedido.condicoes,p.pedido.total),valor=ajuste.valor;
    const devolvida=await tx.devolucaoAtacado.create({data:{empresaId:e,pedidoId:p.pedidoId,paradaId:p.id,chaveOperacao:d.chaveOperacao,motivo:d.motivo,observacao:d.observacao,linhas:json(linhas),valor,criadoPor:a}});
-   await this.comercial.audit(tx,e,a,'DevolucaoAtacado',devolvida.id,'CONFERIR_DEVOLUCAO',{pedidoId:p.pedidoId,linhas,valor});
+   await this.comercial.audit(tx,e,a,'DevolucaoAtacado',devolvida.id,'CONFERIR_DEVOLUCAO',{pedidoId:p.pedidoId,linhas,valor,valorProdutos:ajuste.produtos,freteDevolvido:ajuste.frete});
    return devolvida;
   });
  }
@@ -114,7 +114,7 @@ export class DevolucaoAtacadoService{
    const expedidas=this.expedidas(p);
    const hoje=diaComercial().toISOString().slice(0,10);
    const linhas=conferirDevolucao(expedidas,usadas,d.linhas as unknown as LinhaConferida[],hoje);
-   const valor=calcularValorDevolucao(expedidas,usadas,linhas);
+   const ajuste=calcularDevolucaoComFrete(expedidas,usadas,linhas,p.pedido.condicoes,p.pedido.total),valor=ajuste.valor;
    if(!valor.eq(d.valor))throw new ConflictException('Valor de devolução alterado. Refaça a conferência.');
    const produtos=[...new Set(linhas.map(l=>l.produtoId))].sort((a,b)=>a-b);
    for(const produtoId of produtos)await travarProduto(tx,e,produtoId);
@@ -133,7 +133,7 @@ export class DevolucaoAtacadoService{
    if(!conta.valor.eq(p.pedido.total.minus(reducoes)))throw new ConflictException('Valor do título diverge do histórico de devoluções.');
    const aberto=conta.valor.minus(conta.valorBaixado);
    const reduzido=Prisma.Decimal.min(aberto,valor),reembolso=valor.minus(reduzido),novoValor=conta.valor.minus(reduzido);
-   const financeiro={contaId:conta.id,valorAnterior:conta.valor.toString(),valorBaixado:conta.valorBaixado.toString(),valorAtual:novoValor.toString(),reduzido:reduzido.toString(),reembolso:reembolso.toString(),contaPagarId:null as string|null};
+   const financeiro={contaId:conta.id,valorProdutos:ajuste.produtos.toString(),freteDevolvido:ajuste.frete.toString(),valorAnterior:conta.valor.toString(),valorBaixado:conta.valorBaixado.toString(),valorAtual:novoValor.toString(),reduzido:reduzido.toString(),reembolso:reembolso.toString(),contaPagarId:null as string|null};
    if(reduzido.gt(0)){
     const r=await tx.contaReceber.updateMany({where:{empresaId:e,id:conta.id,valor:conta.valor,valorBaixado:conta.valorBaixado,status:conta.status},data:{valor:novoValor,status:novoValor.isZero()?'CANCELADO':novoValor.eq(conta.valorBaixado)?'PAGO':'PENDENTE',dataRecebimento:novoValor.gt(0)&&novoValor.eq(conta.valorBaixado)?conta.dataRecebimento??new Date():null}});
     if(r.count!==1)throw new ConflictException('Recebimento alterado.');
