@@ -8,9 +8,10 @@ import {ComercialService} from './comercial.service';
 import {exigirVigencia} from './precos-regras';
 import {testeExpirado} from '../core/auth/teste-acesso';
 
-const dadosSolicitacao=z.object({nome:z.string().trim().min(2).max(120),email:z.string().trim().max(254).email().transform(v=>v.toLowerCase())}).strict();
+const telefoneDto=z.string().trim().regex(/^\d{10,11}$/);
+const dadosSolicitacao=z.object({nome:z.string().trim().min(2).max(120),email:z.string().trim().max(254).email().transform(v=>v.toLowerCase()),telefone:telefoneDto.optional(),tipoPessoaSolicitado:z.enum(['FISICA','JURIDICA']).optional(),nomeComercial:z.string().trim().min(2).max(160).optional()}).strict();
 const digest=(token:string)=>createHash('sha256').update(token).digest('hex');
-const publicSelect={id:true,nome:true,email:true,perfilId:true,situacao:true,emailConfirmadoEm:true,revisao:true,criadoEm:true} as const;
+const publicSelect={id:true,nome:true,email:true,telefone:true,tipoPessoaSolicitado:true,nomeComercial:true,perfilId:true,situacao:true,emailConfirmadoEm:true,revisao:true,criadoEm:true} as const;
 type Tx=Prisma.TransactionClient;
 // Internal foundation. HTTP routes, module entitlement, email delivery, session
 // authentication and rate limiting must be integrated before public exposure.
@@ -20,10 +21,11 @@ export class PortalB2BContasService{
  async solicitar(empresaId:number,dados:unknown){
   const v=dadosSolicitacao.safeParse(dados);
   if(!v.success||typeof v.data.email!=='string')throw new BadRequestException('Dados de cadastro inválidos.');
-  const {nome,email}=v.data;
+  const {nome,email,telefone,tipoPessoaSolicitado,nomeComercial}=v.data;
+  if(tipoPessoaSolicitado==='JURIDICA'&&!nomeComercial)throw new BadRequestException('Informe o nome da empresa.');
   const token=randomBytes(32).toString('base64url');
   try{
-   const conta=await this.db.compradorPortalB2B.create({data:{empresaId,nome,email,confirmacaoHash:digest(token),confirmacaoExpiraEm:new Date(Date.now()+30*60000)},select:publicSelect});
+   const conta=await this.db.compradorPortalB2B.create({data:{empresaId,nome,email,telefone,tipoPessoaSolicitado,nomeComercial,confirmacaoHash:digest(token),confirmacaoExpiraEm:new Date(Date.now()+30*60000)},select:publicSelect});
    // Token is solely for the future server-side delivery adapter, never a public response.
    return {conta,tokenEntrega:token};
   }catch(e){

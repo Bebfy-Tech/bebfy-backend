@@ -13,6 +13,7 @@ if(!compiled)throw Error('Compile o backend antes do teste.');
 const {AppModule}=require(compiled);
 const {PortalB2BLeituraService}=require(resolve(compiled,'..','atacado/portal-b2b-leitura.service.js'));
 const {PortalB2BContasService}=require(resolve(compiled,'..','atacado/portal-b2b-contas.service.js'));
+const {PortalB2BPerfilService}=require(resolve(compiled,'..','atacado/portal-b2b-perfil.service.js'));
 describe('Comercial atacado: API real e isolamento',()=>{
  const db=new PrismaClient();let app:INestApplication;
  const base='/atacado/comercial',senha='senha-comercial-QA-2026';
@@ -212,6 +213,46 @@ describe('Comercial atacado: API real e isolamento',()=>{
   expect(await svc.reenviarConfirmacao(a.e.id,'expirada@example.invalid')).toBeNull();
   await expect(svc.confirmarEmail(a.e.id,expirada.tokenEntrega,senha)).rejects.toMatchObject({status:400});
   expect(await svc.confirmarEmail(a.e.id,reenvio.tokenEntrega,senha)).toEqual({confirmado:true});
+ });
+ it('portal B2B: dados próprios, endereços compartilhados com gestão e isolamento de compradores',async()=>{
+  const a=await tenant(),b=await tenant(),contas=app.get(PortalB2BContasService),svc=app.get(PortalB2BPerfilService);
+  const gestor=await db.usuario.findUniqueOrThrow({where:{funcionarioId:a.funcionario.id}});
+  const tabela=await db.tabelaPrecoAtacado.create({data:{empresaId:a.e.id,nome:'Tabela endereços QA'}});
+  async function comprador(nome:string,email:string){
+   const cliente=await db.cliente.create({data:{empresaId:a.e.id,nome}});
+   const perfil=await db.perfilClienteB2B.create({data:{empresaId:a.e.id,clienteId:cliente.id,tabelaId:tabela.id}});
+   const solicitacao=await contas.solicitar(a.e.id,{nome,email,telefone:'62999999999',tipoPessoaSolicitado:'JURIDICA',nomeComercial:nome});
+   await contas.confirmarEmail(a.e.id,solicitacao.tokenEntrega,senha);
+   const conta=await contas.aprovar(a.e.id,gestor.id,solicitacao.conta.id,perfil.id,1);
+   return {empresaId:a.e.id,compradorId:conta.id,perfilId:perfil.id};
+  }
+  const c=await comprador('Mercado QA','mercado-qa@example.invalid'),vizinho=await comprador('Vizinho QA','vizinho-qa@example.invalid');
+  const dados=await svc.meusDados(c);
+  expect(dados).toMatchObject({nome:'Mercado QA',telefone:'62999999999',nomeComercial:'Mercado QA',revisao:2});
+  expect(dados).not.toHaveProperty('senhaHash');expect(dados).not.toHaveProperty('empresa');
+  await expect(svc.meusDados({...c,empresaId:b.e.id})).rejects.toMatchObject({status:401});
+  await expect(svc.meusDados({...c,perfilId:vizinho.perfilId})).rejects.toMatchObject({status:401});
+  await expect(svc.editarDados(c,{revisao:2,nome:'Novo contato',telefone:null,perfilId:vizinho.perfilId})).rejects.toMatchObject({status:400});
+  const editado=await svc.editarDados(c,{revisao:2,nome:'Novo contato',telefone:'62988888888'});
+  expect(editado).toMatchObject({nome:'Novo contato',revisao:3});
+  await expect(svc.editarDados(c,{revisao:2,nome:'Desatualizado',telefone:null})).rejects.toMatchObject({status:409});
+  expect((await db.perfilClienteB2B.findUniqueOrThrow({where:{id:c.perfilId},include:{cliente:true}})).cliente.nome).toBe('Mercado QA');
+  const endereco={revisao:0,nome:'Matriz',cep:'74000-000',logradouro:'Rua QA',numero:'100',complemento:'Loja 1',bairro:'Centro',cidade:'Goiânia',uf:'GO'};
+  const criado=await svc.salvarEndereco(c,endereco);
+  expect(criado.revisao).toBe(1);expect(criado.endereco.endereco).toContain('CEP 74000-000');
+  expect((await svc.enderecos(c)).itens).toHaveLength(1);expect((await svc.enderecos(vizinho)).itens).toHaveLength(0);
+  await expect(svc.salvarEndereco(vizinho,endereco,criado.endereco.id)).rejects.toMatchObject({status:404});
+  await expect(svc.inativarEndereco(vizinho,criado.endereco.id,{revisao:0})).rejects.toMatchObject({status:404});
+  await expect(svc.salvarEndereco(c,{...endereco,nome:'Filial'})).rejects.toMatchObject({status:409});
+  const filial=await svc.salvarEndereco(c,{...endereco,revisao:1,nome:'Filial',numero:'200'});
+  expect(filial.revisao).toBe(2);
+  const alterado=await svc.salvarEndereco(c,{...endereco,revisao:2,numero:'300'},criado.endereco.id);
+  expect(alterado.endereco.endereco).toContain('Rua QA, 300');
+  const removido=await svc.inativarEndereco(c,filial.endereco.id,{revisao:3});
+  expect(removido.revisao).toBe(4);expect((await svc.enderecos(c)).itens).toHaveLength(1);
+  expect((await db.enderecoClienteB2B.findUniqueOrThrow({where:{id:filial.endereco.id}})).ativo).toBe(false);
+  await contas.bloquear(a.e.id,gestor.id,c.compradorId,3);
+  await expect(svc.enderecos(c)).rejects.toMatchObject({status:401});
  });
  it('homologa orçamento, endereço, crédito, reserva concorrente, cancelamento e expiração',async()=>{
   const a=await tenant(),b=await tenant(),server=app.getHttpServer();

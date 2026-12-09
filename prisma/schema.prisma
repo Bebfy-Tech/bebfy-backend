@@ -2267,6 +2267,9 @@ model CompradorPortalB2B {
  perfil PerfilClienteB2B? @relation(fields:[empresaId,perfilId],references:[empresaId,id],onDelete:Restrict)
  nome String @db.VarChar(120)
  email String @db.VarChar(254)
+ telefone String? @db.VarChar(20)
+ tipoPessoaSolicitado TipoPessoa?
+ nomeComercial String? @db.VarChar(160)
  senhaHash String? @db.VarChar(100)
  emailConfirmadoEm DateTime?
  confirmacaoHash String? @unique @db.VarChar(64)
