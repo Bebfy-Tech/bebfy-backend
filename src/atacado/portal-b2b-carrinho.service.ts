@@ -12,12 +12,14 @@ import {modalidadePortal,snapshotEntregaPortal} from './portal-b2b-entrega.servi
 
 import {horarioSolicitadoDto} from './agenda-retirada-regras';
 import {codigoRetirada} from './codigo-retirada-regras';
+import {nomeRetiradaDto,terceiroAutorizado} from './retirada-portal-regras';
 type Tx=Prisma.TransactionClient;
 // Server-owned context only. No controller or module release in this change.
 type Contexto=Readonly<{empresaId:number;compradorId:string;perfilId:string}>;
 const item=z.object({produtoId:z.number().int().min(1).max(2147483647),embalagemId:z.string().trim().min(1).max(80).nullable(),quantidade:z.number().int().min(1).max(1000000)}).strict();
 const itens=z.array(item).max(100).refine(v=>new Set(v.map(i=>i.produtoId)).size===v.length);
 const salvarDto=z.object({revisao:z.number().int().min(0).max(2147483646),itens}).strict();
+const autorizarTerceiroDto=z.object({revisao:z.number().int().min(0).max(2147483646),nome:nomeRetiradaDto.nullable()}).strict();
 const cancelarDto=z.object({revisao:z.number().int().min(0).max(2147483646),motivo:z.string().trim().min(3).max(500)}).strict();
 const snapshotItem=item.extend({produtoNome:z.string(),embalagemNome:z.string(),unidades:z.number().int().positive(),precoUnitario:z.string(),total:z.string()}).strip();
 const snapshotCondicoes=z.object({enderecoNome:z.string().nullable(),enderecoEntrega:z.string().nullable(),pagamento:z.enum(['AVISTA','PRAZO']),prazoDias:z.number().int().nonnegative(),entregaPortal:snapshotEntregaPortal.optional()}).strip();
@@ -36,6 +38,7 @@ function acompanhamentoRetirada(p:DadosAcompanhamento,agora:Date){
  else if(p.status==='RESERVADO')situacao=p.faseOperacional==='CONFERIDO'&&p.carregamentoEm?'PRONTO_RETIRADA':'EM_PREPARACAO';
  return {situacao,local:entrega.data.endereco,...(entrega.data.horarioRetiradaSolicitado?{horarioSolicitado:entrega.data.horarioRetiradaSolicitado,vagaConfirmada:c?.agendaRetiradaConfirmada===entrega.data.horarioRetiradaSolicitado&&!['CANCELADO','PRAZO_ENCERRADO'].includes(situacao)}:{}),prontoEm:situacao==='PRONTO_RETIRADA'?p.carregamentoEm:null,retirarAte:situacao==='PRONTO_RETIRADA'?p.reservaAte:null};
 }
+function permiteAutorizarTerceiro(p:{status:string;reservaAte:Date|null},agora=new Date()){return p.status==='RASCUNHO'||p.status==='RESERVADO'&&!!p.reservaAte&&p.reservaAte>agora;}
 const detalhePedido={...acompanhamentoPedido,orcamento:{select:{observacao:true,validadeAte:true}},itens:{select:{produtoId:true,unidades:true,total:true,snapshot:true},orderBy:{produtoId:'asc' as const}}} as const;
 const finalizarDto=z.object({revisao:z.number().int().min(1).max(2147483646),enderecoId:z.string().trim().min(1).max(80).nullable(),modalidade:modalidadePortal.optional(),horarioRetiradaSolicitado:horarioSolicitadoDto.optional(),pagamento:z.enum(['AVISTA','PRAZO']),observacao:z.string().trim().max(1000).nullable()}).strict();
 const enviarDto=finalizarDto.extend({chave:z.string().uuid(),confirmacao:z.string().regex(/^[a-f0-9]{64}$/)}).strict();
@@ -167,8 +170,24 @@ export class PortalB2BCarrinhoService{
     const s=snap.data;
     return {produtoId:i.produtoId,nome:s.produtoNome,embalagemId:s.embalagemId??null,embalagemNome:s.embalagemNome,quantidade:s.quantidade,unidades:i.unidades,precoUnitario:s.precoUnitario,total:i.total.toString()};
    });
-   return {...p,total:p.total.toString(),...cond.data,codigoRetirada:cond.data.entregaPortal?.modalidade==='RETIRADA'?codigoRetirada(c.empresaId,{...p,carregamentoEm,reservaAte}):null,acompanhamentoRetirada:acompanhamentoRetirada({...p,condicoes,retiradaRecebedor,carregamentoEm,reservaAte},new Date()),retiradaConfirmada:!!retiradaRecebedor&&p.status==='EXPEDIDO',observacao:orcamento.observacao,validadeAte:orcamento.validadeAte,itens:linhas,podeCancelar:p.status==='RASCUNHO'&&p.faseOperacional==='AGUARDANDO'};
+   return {...p,total:p.total.toString(),...cond.data,terceiroRetiradaAutorizado:cond.data.entregaPortal?.modalidade==='RETIRADA'?terceiroAutorizado(condicoes):null,podeAutorizarTerceiro:cond.data.entregaPortal?.modalidade==='RETIRADA'&&permiteAutorizarTerceiro({...p,reservaAte}),codigoRetirada:cond.data.entregaPortal?.modalidade==='RETIRADA'?codigoRetirada(c.empresaId,{...p,carregamentoEm,reservaAte}):null,acompanhamentoRetirada:acompanhamentoRetirada({...p,condicoes,retiradaRecebedor,carregamentoEm,reservaAte},new Date()),retiradaConfirmada:!!retiradaRecebedor&&p.status==='EXPEDIDO',observacao:orcamento.observacao,validadeAte:orcamento.validadeAte,itens:linhas,podeCancelar:p.status==='RASCUNHO'&&p.faseOperacional==='AGUARDANDO'};
   },{isolationLevel:Prisma.TransactionIsolationLevel.RepeatableRead});
+ }
+ async autorizarTerceiro(c:Contexto,id:string,body:unknown,tokenHttp?:string){
+  const v=autorizarTerceiroDto.safeParse(body);if(!v.success)throw new BadRequestException('Autorização de retirada inválida.');
+  return this.comercial.serial(async tx=>{
+   if(tokenHttp!==undefined)await exigirSessaoPortalTx(tx,c,tokenHttp);
+   await this.conta(tx,c);
+   const p=await this.pedidoProprio(tx,c,id),cond=snapshotCondicoes.safeParse(p.condicoes);
+   if(!cond.success||cond.data.entregaPortal?.modalidade!=='RETIRADA'||p.revisao!==v.data.revisao||!permiteAutorizarTerceiro(p))throw new ConflictException('Pedido não aceita alteração da autorização.');
+   const nome=v.data.nome??null;
+   if(terceiroAutorizado(p.condicoes)===nome)return {id,revisao:p.revisao,terceiroRetiradaAutorizado:nome};
+   const dados=JSON.parse(JSON.stringify({...p.condicoes as object,terceiroRetiradaAutorizado:nome})) as Prisma.InputJsonValue;
+   const r=await tx.pedidoAtacado.updateMany({where:{...this.pedidosProprios(c),id,revisao:p.revisao,status:p.status},data:{condicoes:dados,revisao:{increment:1}}});
+   if(r.count!==1)throw new ConflictException('Pedido alterado.');
+   await tx.logAuditoria.create({data:{empresaId:c.empresaId,entidade:'PedidoAtacado',entidadeId:id,acao:nome?'AUTORIZAR_TERCEIRO_RETIRADA':'REVOGAR_TERCEIRO_RETIRADA',detalhes:JSON.stringify({compradorId:c.compradorId,revisao:p.revisao+1})}});
+   return {id,revisao:p.revisao+1,terceiroRetiradaAutorizado:nome};
+  });
  }
  async cancelarPedido(c:Contexto,id:string,body:unknown,tokenHttp?:string){
   const v=cancelarDto.safeParse(body);if(!v.success)throw new BadRequestException('Cancelamento inválido.');

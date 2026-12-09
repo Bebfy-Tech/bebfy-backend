@@ -162,6 +162,11 @@ export class PortalB2BLojaController{
  @UseGuards(PortalB2BCompradorGuard)
  @Header('Cache-Control','private, no-store')
  enviarPedido(@Req() req:ReqPortal,@Body() body:unknown){return this.carrinho.enviarPedido(req.compradorPortal,body,this.token(req));}
+ @Patch('pedidos/:id/terceiro-retirada')
+ @Throttle({strict:{limit:10,ttl:60000}})
+ @UseGuards(PortalB2BCompradorGuard)
+ @Header('Cache-Control','private, no-store')
+ autorizarTerceiro(@Req() req:ReqPortal,@Param('id') pedidoId:string,@Body() body:unknown){return this.carrinho.autorizarTerceiro(req.compradorPortal,validar(id,pedidoId),body,this.token(req));}
  @Patch('pedidos/:id/cancelar')
  @UseGuards(PortalB2BCompradorGuard)
  @Header('Cache-Control','private, no-store')

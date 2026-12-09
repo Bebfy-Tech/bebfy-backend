@@ -11,7 +11,7 @@ import {aplicarCasco} from '../produtos/vasilhames/saldos';
 import {diaComercial} from './precos-regras';
 import {validarFase,validarLinhas,exigirCompleto} from './operacao-regras';
 import type {AcaoOperacional} from './operacao-regras';
-import {modalidadeOperacional,validarRecebedorRetirada} from './retirada-portal-regras';
+import {modalidadeOperacional,validarRecebedorRetirada,terceiroAutorizado,exigirTerceiroAutorizado} from './retirada-portal-regras';
 import {exigirCodigoRetirada} from './codigo-retirada-regras';
 import {snapshotEntregaPortal} from './portal-b2b-entrega.service';
 function atendimentoOperacional(condicoes:Prisma.JsonValue,gestor:boolean){
@@ -61,7 +61,7 @@ export class OperacaoAtacadoService{
    const deposito=await tx.deposito.findFirstOrThrow({where:{empresaId:e,id:p.depositoId},select:{id:true,nome:true,codigo:true}});
    const cond=p.condicoes as {clienteNome?:string;enderecoEntrega?:string|null;pagamento?:string};
    const conta=await this.contaPedido(tx,e,id);
-   return {id:p.id,revisao:p.revisao,modalidade:modalidadeOperacional(p.condicoes),retiradaRecebedor:p.retiradaRecebedor,atendimento:atendimentoOperacional(p.condicoes,gestor),deposito,clienteNome:cond.clienteNome??'',enderecoEntrega:cond.enderecoEntrega??null,pagamento:cond.pagamento??'',reservaAte:p.reservaAte,geradoEm:p.expedidoEm,natureza:'EXPEDIDO' as const,carregamentoEm:p.carregamentoEm,carregamentoPor:p.carregamentoPor,expedidoEm:p.expedidoEm,expedidoPor:p.expedidoPor,itens:p.carregamentoItens,carregamentoItens:p.carregamentoItens,conta};
+   return {id:p.id,revisao:p.revisao,modalidade:modalidadeOperacional(p.condicoes),retiradaRecebedor:p.retiradaRecebedor,terceiroRetiradaAutorizado:gestor&&modalidadeOperacional(p.condicoes)==='RETIRADA'?terceiroAutorizado(p.condicoes):null,atendimento:atendimentoOperacional(p.condicoes,gestor),deposito,clienteNome:cond.clienteNome??'',enderecoEntrega:cond.enderecoEntrega??null,pagamento:cond.pagamento??'',reservaAte:p.reservaAte,geradoEm:p.expedidoEm,natureza:'EXPEDIDO' as const,carregamentoEm:p.carregamentoEm,carregamentoPor:p.carregamentoPor,expedidoEm:p.expedidoEm,expedidoPor:p.expedidoPor,itens:p.carregamentoItens,carregamentoItens:p.carregamentoItens,conta};
   });
  }
  private async previaTx(tx:Prisma.TransactionClient,e:number,a:string,id:string){
@@ -72,7 +72,7 @@ export class OperacaoAtacadoService{
    const dep=await tx.deposito.findFirst({where:{empresaId:e,id:p.depositoId,ativo:true,permiteVenda:true},select:{id:true,nome:true,codigo:true}});
    if(!dep)throw new ConflictException('Depósito indisponível para expedição.');
    const cond=p.condicoes as {clienteNome?:string;enderecoEntrega?:string|null;pagamento?:string};
-   const base={id:p.id,revisao:p.revisao,modalidade:modalidadeOperacional(p.condicoes),retiradaRecebedor:p.retiradaRecebedor,atendimento:atendimentoOperacional(p.condicoes,gestor),deposito:dep,clienteNome:cond.clienteNome??'',enderecoEntrega:cond.enderecoEntrega??null,pagamento:cond.pagamento??'',reservaAte:p.reservaAte,geradoEm:new Date(),natureza:'SUGESTAO_SEM_BAIXA' as const,carregamentoEm:p.carregamentoEm,carregamentoPor:p.carregamentoPor};
+   const base={id:p.id,revisao:p.revisao,modalidade:modalidadeOperacional(p.condicoes),retiradaRecebedor:p.retiradaRecebedor,terceiroRetiradaAutorizado:gestor&&modalidadeOperacional(p.condicoes)==='RETIRADA'?terceiroAutorizado(p.condicoes):null,atendimento:atendimentoOperacional(p.condicoes,gestor),deposito:dep,clienteNome:cond.clienteNome??'',enderecoEntrega:cond.enderecoEntrega??null,pagamento:cond.pagamento??'',reservaAte:p.reservaAte,geradoEm:new Date(),natureza:'SUGESTAO_SEM_BAIXA' as const,carregamentoEm:p.carregamentoEm,carregamentoPor:p.carregamentoPor};
    const hoje=diaComercial().toISOString().slice(0,10);
    const itens:ItemCarga[]=[];
    for(const i of p.itens){
@@ -138,7 +138,7 @@ export class OperacaoAtacadoService{
    if(!p.depositoId||!(await this.acesso(tx,e,a,p.depositoId)))throw new ForbiddenException('Somente gestores podem autorizar a saída.');
    if(p.status!=='RESERVADO'||p.faseOperacional!=='CONFERIDO'||p.revisao!==rev||!p.carregamentoEm||!p.carregamentoItens)throw new ConflictException('Carregamento não confirmado, alterado ou já expedido.');
    const retiradaRecebedor=validarRecebedorRetirada(p.condicoes,recebedorRetirada);
-   if(retiradaRecebedor)exigirCodigoRetirada(e,p,codigo);
+   if(retiradaRecebedor){exigirCodigoRetirada(e,p,codigo);exigirTerceiroAutorizado(p.condicoes,retiradaRecebedor);}
    if(retiradaRecebedor&&await tx.paradaCargaAtacado.count({where:{empresaId:e,pedidoId:id,vinculada:true}}))throw new ConflictException('Pedido vinculado a uma carga. Regularize antes da retirada.');
    // Serialize against other stock operations, using the existing warehouse and product lock order.
    const dep=p.depositoId;
