@@ -20,7 +20,21 @@ const cancelarDto=z.object({revisao:z.number().int().min(0).max(2147483646),moti
 const snapshotItem=item.extend({produtoNome:z.string(),embalagemNome:z.string(),unidades:z.number().int().positive(),precoUnitario:z.string(),total:z.string()}).strip();
 const snapshotCondicoes=z.object({enderecoNome:z.string().nullable(),enderecoEntrega:z.string().nullable(),pagamento:z.enum(['AVISTA','PRAZO']),prazoDias:z.number().int().nonnegative(),entregaPortal:snapshotEntregaPortal.optional()}).strip();
 const resumoPedido={id:true,status:true,faseOperacional:true,revisao:true,total:true,criadoEm:true,atualizadoEm:true,expedidoEm:true} as const;
-const detalhePedido={...resumoPedido,retiradaRecebedor:true,condicoes:true,orcamento:{select:{observacao:true,validadeAte:true}},itens:{select:{produtoId:true,unidades:true,total:true,snapshot:true},orderBy:{produtoId:'asc' as const}}} as const;
+const acompanhamentoPedido={...resumoPedido,condicoes:true,retiradaRecebedor:true,carregamentoEm:true,reservaAte:true} as const;
+type DadosAcompanhamento={status:string;faseOperacional:string;condicoes:Prisma.JsonValue;retiradaRecebedor:string|null;carregamentoEm:Date|null;reservaAte:Date|null};
+function acompanhamentoRetirada(p:DadosAcompanhamento,agora:Date){
+ const c=p.condicoes as {entregaPortal?:unknown}|null;
+ const entrega=snapshotEntregaPortal.safeParse(c?.entregaPortal);
+ if(!entrega.success||entrega.data.modalidade!=='RETIRADA')return null;
+ let situacao:'AGUARDANDO_CONFIRMACAO'|'EM_PREPARACAO'|'PRONTO_RETIRADA'|'RETIRADO'|'PRAZO_ENCERRADO'|'CANCELADO'|'INDISPONIVEL'='INDISPONIVEL';
+ if(p.status==='CANCELADO')situacao='CANCELADO';
+ else if(p.status==='EXPEDIDO'&&p.retiradaRecebedor)situacao='RETIRADO';
+ else if(p.status==='EXPIRADO'||p.status==='RESERVADO'&&(!p.reservaAte||p.reservaAte<=agora))situacao='PRAZO_ENCERRADO';
+ else if(p.status==='RASCUNHO')situacao='AGUARDANDO_CONFIRMACAO';
+ else if(p.status==='RESERVADO')situacao=p.faseOperacional==='CONFERIDO'&&p.carregamentoEm?'PRONTO_RETIRADA':'EM_PREPARACAO';
+ return {situacao,local:entrega.data.endereco,prontoEm:situacao==='PRONTO_RETIRADA'?p.carregamentoEm:null,retirarAte:situacao==='PRONTO_RETIRADA'?p.reservaAte:null};
+}
+const detalhePedido={...acompanhamentoPedido,orcamento:{select:{observacao:true,validadeAte:true}},itens:{select:{produtoId:true,unidades:true,total:true,snapshot:true},orderBy:{produtoId:'asc' as const}}} as const;
 const finalizarDto=z.object({revisao:z.number().int().min(1).max(2147483646),enderecoId:z.string().trim().min(1).max(80).nullable(),modalidade:modalidadePortal.optional(),pagamento:z.enum(['AVISTA','PRAZO']),observacao:z.string().trim().max(1000).nullable()}).strict();
 const enviarDto=finalizarDto.extend({chave:z.string().uuid(),confirmacao:z.string().regex(/^[a-f0-9]{64}$/)}).strict();
 type Finalizar={revisao:number;enderecoId:string|null;modalidade?:'ENTREGA'|'RETIRADA';pagamento:'AVISTA'|'PRAZO';observacao:string|null};
@@ -133,14 +147,15 @@ export class PortalB2BCarrinhoService{
   return this.db.$transaction(async tx=>{
    await this.conta(tx,c);
    const where=this.pedidosProprios(c);
-   const [total,itens]=await Promise.all([tx.pedidoAtacado.count({where}),tx.pedidoAtacado.findMany({where,skip:(pagina-1)*limite,take:limite,orderBy:[{criadoEm:'desc'},{id:'desc'}],select:resumoPedido})]);
-   return {total,pagina,limite,itens:itens.map(p=>({...p,total:p.total.toString(),podeCancelar:p.status==='RASCUNHO'&&p.faseOperacional==='AGUARDANDO'}))};
+   const [total,itens]=await Promise.all([tx.pedidoAtacado.count({where}),tx.pedidoAtacado.findMany({where,skip:(pagina-1)*limite,take:limite,orderBy:[{criadoEm:'desc'},{id:'desc'}],select:acompanhamentoPedido})]);
+   const agora=new Date();
+   return {total,pagina,limite,itens:itens.map(({condicoes,retiradaRecebedor,carregamentoEm,reservaAte,...p})=>({...p,total:p.total.toString(),acompanhamentoRetirada:acompanhamentoRetirada({...p,condicoes,retiradaRecebedor,carregamentoEm,reservaAte},agora),podeCancelar:p.status==='RASCUNHO'&&p.faseOperacional==='AGUARDANDO'}))};
   },{isolationLevel:Prisma.TransactionIsolationLevel.RepeatableRead});
  }
  async detalhe(c:Contexto,id:string){
   return this.db.$transaction(async tx=>{
    await this.conta(tx,c);
-   const {condicoes,itens,orcamento,retiradaRecebedor,...p}=await this.pedidoProprio(tx,c,id);
+   const {condicoes,itens,orcamento,retiradaRecebedor,carregamentoEm,reservaAte,...p}=await this.pedidoProprio(tx,c,id);
    const cond=snapshotCondicoes.safeParse(condicoes);
    if(!cond.success)throw new ConflictException('Detalhes do pedido indisponíveis.');
    const linhas=itens.map(i=>{
@@ -149,7 +164,7 @@ export class PortalB2BCarrinhoService{
     const s=snap.data;
     return {produtoId:i.produtoId,nome:s.produtoNome,embalagemId:s.embalagemId??null,embalagemNome:s.embalagemNome,quantidade:s.quantidade,unidades:i.unidades,precoUnitario:s.precoUnitario,total:i.total.toString()};
    });
-   return {...p,total:p.total.toString(),...cond.data,retiradaConfirmada:!!retiradaRecebedor&&p.status==='EXPEDIDO',observacao:orcamento.observacao,validadeAte:orcamento.validadeAte,itens:linhas,podeCancelar:p.status==='RASCUNHO'&&p.faseOperacional==='AGUARDANDO'};
+   return {...p,total:p.total.toString(),...cond.data,acompanhamentoRetirada:acompanhamentoRetirada({...p,condicoes,retiradaRecebedor,carregamentoEm,reservaAte},new Date()),retiradaConfirmada:!!retiradaRecebedor&&p.status==='EXPEDIDO',observacao:orcamento.observacao,validadeAte:orcamento.validadeAte,itens:linhas,podeCancelar:p.status==='RASCUNHO'&&p.faseOperacional==='AGUARDANDO'};
   },{isolationLevel:Prisma.TransactionIsolationLevel.RepeatableRead});
  }
  async cancelarPedido(c:Contexto,id:string,body:unknown,tokenHttp?:string){

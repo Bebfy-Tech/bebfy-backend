@@ -657,6 +657,7 @@ describe('Comercial atacado: API real e isolamento',()=>{
   const cotacao=await carrinho.revisarPedido(ctx,dadosPedido);
   expect(cotacao.entregaPortal).toMatchObject({modalidade:'RETIRADA',frete:'0',total:'10'});
   const criado=await carrinho.enviarPedido(ctx,{...dadosPedido,chave:randomUUID(),confirmacao:cotacao.confirmacao});
+  expect((await carrinho.detalhe(ctx,criado.id)).acompanhamentoRetirada?.situacao).toBe('AGUARDANDO_CONFIRMACAO');
   const id=criado.id,where={empresaId:a.e.id,depositoId,produtoId:produto.id};
   const saldo=()=>db.saldoDeposito.findUniqueOrThrow({where:{empresaId_depositoId_produtoId:where}});
   const titulo=()=>db.contaReceber.findUnique({where:{chaveLancamento:'ATACADO:'+id}});
@@ -671,6 +672,7 @@ describe('Comercial atacado: API real e isolamento',()=>{
    await tx.saldoDeposito.update({where:{empresaId_depositoId_produtoId:where},data:{reservada:{increment:2}}});
    return tx.pedidoAtacado.update({where:{id},data:{status:'RESERVADO',depositoId,reservaAte:new Date(Date.now()+86400000),revisao:{increment:1}},include:{itens:true}});
   });
+  expect((await carrinho.detalhe(ctx,id)).acompanhamentoRetirada?.situacao).toBe('EM_PREPARACAO');
   const itemId=pedido.itens[0].id,op='/atacado/operacao/'+id;
   await db.acessoDeposito.create({data:{empresaId:a.e.id,depositoId,funcionarioId:a.operador.id,permissoes:['CONSULTAR','AJUSTAR']}});
   const agir=async(acao:string,revisao:number,h=a.h,extra:object={})=>ok(await post(op+'/acao',{acao,revisao,...extra},h));
@@ -679,12 +681,22 @@ describe('Comercial atacado: API real e isolamento',()=>{
   fase=await agir('ENVIAR_CONFERENCIA',fase.revisao);
   fase=await agir('CONFERIR',fase.revisao,a.op,{linhas:[{id:itemId,quantidade:2}]});
   fase=await agir('FINALIZAR_CONFERENCIA',fase.revisao,a.op);
+  expect((await carrinho.detalhe(ctx,id)).acompanhamentoRetirada?.situacao).toBe('EM_PREPARACAO');
   const previa=ok(await get(op+'/expedicao'),200);
   expect(previa.modalidade).toBe('RETIRADA');
   expect(previa.atendimento).toEqual({endereco:'Rua QA, 1',valores:{subtotalProdutos:'10',frete:'0',total:'10'}});
   expect(ok(await get(op+'/expedicao',a.op),200).atendimento).toEqual({endereco:'Rua QA, 1',valores:null});
   expect(previa.itens[0].semLote).toBe(2);
   fase=ok(await post(op+'/carregamento',{revisao:fase.revisao,linhas:[{itemId,loteId:null,quantidade:2}]},a.op));
+  const pronto=(await carrinho.detalhe(ctx,id)).acompanhamentoRetirada;
+  expect(pronto).toMatchObject({situacao:'PRONTO_RETIRADA',local:'Rua QA, 1'});
+  expect(pronto?.prontoEm).toBeInstanceOf(Date);expect(pronto?.retirarAte).toBeInstanceOf(Date);
+  const listaPronta=(await carrinho.listarPedidos(ctx)).itens[0];
+  expect(listaPronta.acompanhamentoRetirada).toEqual(pronto);
+  expect(listaPronta).not.toHaveProperty('condicoes');expect(listaPronta).not.toHaveProperty('retiradaRecebedor');
+  await db.pedidoAtacado.update({where:{id},data:{reservaAte:new Date(Date.now()-1000)}});
+  expect((await carrinho.detalhe(ctx,id)).acompanhamentoRetirada).toMatchObject({situacao:'PRAZO_ENCERRADO',prontoEm:null,retirarAte:null});
+  await db.pedidoAtacado.update({where:{id},data:{reservaAte:pedido.reservaAte}});
   const retirada={revisao:fase.revisao,recebedor:'Recebedor QA',confirmacaoPresencial:true};
   expect((await post(op+'/expedir',{revisao:fase.revisao})).status).toBe(409);
   expect((await post(op+'/retirada',{...retirada,confirmacaoPresencial:false})).status).toBe(400);
@@ -701,7 +713,7 @@ describe('Comercial atacado: API real e isolamento',()=>{
   const conta=await titulo();expect(conta?.status).toBe('PENDENTE');expect(Number(conta?.valor)).toBe(10);
   expect(await db.contaReceber.count({where:{empresaId:a.e.id,chaveLancamento:'ATACADO:'+id}})).toBe(1);
   expect(await db.movimentacaoEstoque.count({where:{empresaId:a.e.id,produtoId:produto.id,tipo:'SAIDA_VENDA',motivo:'Expedição de atacado '+id}})).toBe(1);
-  const detalhe=await carrinho.detalhe(ctx,id);expect(detalhe).not.toHaveProperty('retiradaRecebedor');
+  const detalhe=await carrinho.detalhe(ctx,id);expect(detalhe).not.toHaveProperty('retiradaRecebedor');expect(detalhe.acompanhamentoRetirada?.situacao).toBe('RETIRADO');
   await db.acessoDeposito.delete({where:{empresaId_depositoId_funcionarioId:{empresaId:a.e.id,depositoId,funcionarioId:a.operador.id}}});
   expect(ok(await get(root),200).total).toBe(1);
   expect(ok(await get(root,b.h),200).total).toBe(0);
