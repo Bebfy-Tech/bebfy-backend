@@ -1,3 +1,4 @@
+import {notificarPedidoPortal} from './notificacoes-portal-regras';
 import {BadRequestException,ConflictException,Injectable,NotFoundException,ForbiddenException} from '@nestjs/common';
 import {Prisma} from '@prisma/client';
 import {PrismaService} from '../core/prisma/prisma.service';
@@ -100,6 +101,7 @@ export class PedidosService{
    await confirmarVagaRetiradaTx(tx,e,horario,snap.data.endereco);
    const atual=await tx.pedidoAtacado.update({where:{id},data:{condicoes:json({...p.condicoes as object,agendaRetiradaConfirmada:horario}),revisao:{increment:1}}});
    await this.comercial.audit(tx,e,a,'PedidoAtacado',id,'CONFIRMAR_VAGA_RETIRADA',{horario,semReservaEstoque:true});
+   await notificarPedidoPortal(tx,e,id,atual.revisao,'VAGA_CONFIRMADA');
    return atual;
   });
  }
@@ -156,6 +158,7 @@ export class PedidosService{
    const reservaAte=new Date(Date.now()+d.horas*3600000);
    const atual=await tx.pedidoAtacado.update({where:{id},data:{status:'RESERVADO',depositoId:dep.id,reservaAte,revisao:{increment:1}},include:{itens:true}});
    await this.comercial.audit(tx,e,a,'PedidoAtacado',id,'APROVAR_RESERVAR',{depositoId:dep.id,reservaAte,itens:p.itens.map(i=>({produtoId:i.produtoId,unidades:i.unidades}))});
+   await notificarPedidoPortal(tx,e,id,atual.revisao,'PEDIDO_APROVADO');
    return atual;
   });
  }
@@ -174,8 +177,9 @@ export class PedidosService{
    }
    const atual=await tx.pedidoAtacado.update({where:{id},data:{status:expirar?'EXPIRADO':'CANCELADO',revisao:{increment:1}}});
    await this.comercial.audit(tx,e,a,'PedidoAtacado',id,expirar?'EXPIRAR_RESERVA':'CANCELAR_RESERVA',{motivo,depositoId:p.depositoId});
+   await notificarPedidoPortal(tx,e,id,atual.revisao,expirar?'RESERVA_EXPIRADA':'PEDIDO_CANCELADO');
    return atual;
   });
  }
- async cancelarRascunho(e:number,a:string,id:string,rev:number,motivo:string){return this.comercial.serial(async tx=>{await this.permitido(tx,e);const p=await this.fichaPedido(tx,e,id);if(p.status!=='RASCUNHO'||p.revisao!==rev)throw new ConflictException('Pedido não está em rascunho ou foi alterado.');const novo=await tx.pedidoAtacado.update({where:{id},data:{status:'CANCELADO',revisao:{increment:1}}});await this.comercial.audit(tx,e,a,'PedidoAtacado',id,'CANCELAR_PEDIDO',{motivo});return novo})}
+ async cancelarRascunho(e:number,a:string,id:string,rev:number,motivo:string){return this.comercial.serial(async tx=>{await this.permitido(tx,e);const p=await this.fichaPedido(tx,e,id);if(p.status!=='RASCUNHO'||p.revisao!==rev)throw new ConflictException('Pedido não está em rascunho ou foi alterado.');const novo=await tx.pedidoAtacado.update({where:{id},data:{status:'CANCELADO',revisao:{increment:1}}});await this.comercial.audit(tx,e,a,'PedidoAtacado',id,'CANCELAR_PEDIDO',{motivo});await notificarPedidoPortal(tx,e,id,novo.revisao,'PEDIDO_CANCELADO');return novo})}
 }

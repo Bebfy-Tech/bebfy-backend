@@ -1,3 +1,4 @@
+import {notificarPedidoPortal} from './notificacoes-portal-regras';
 import {BadRequestException,ConflictException,ForbiddenException,Injectable} from '@nestjs/common';
 import {Prisma} from '@prisma/client';
 import {PrismaService} from '../core/prisma/prisma.service';
@@ -107,6 +108,7 @@ export class OperacaoAtacadoService{
    const snapshot:Prisma.InputJsonValue=JSON.parse(JSON.stringify(previa.itens));
    await tx.pedidoAtacado.update({where:{id},data:{carregamentoEm:em,carregamentoPor:a,carregamentoItens:snapshot,revisao:{increment:1}}});
    await this.comercial.audit(tx,e,a,'PedidoAtacado',id,'CONFIRMAR_CARREGAMENTO',{linhas:d.linhas,carregamentoEm:em});
+   if(modalidadeOperacional(p.condicoes)==='RETIRADA')await notificarPedidoPortal(tx,e,id,p.revisao+1,'PRONTO_RETIRADA');
    return {id,revisao:p.revisao+1,carregamentoEm:em,carregamentoPor:a};
   });
  }
@@ -191,6 +193,7 @@ export class OperacaoAtacadoService{
    const em=new Date();
    await tx.pedidoAtacado.update({where:{id},data:{status:'EXPEDIDO',faseOperacional:'EXPEDIDO',expedidoEm:em,expedidoPor:a,retiradaRecebedor,revisao:{increment:1}}});
    await this.comercial.audit(tx,e,a,'PedidoAtacado',id,retiradaRecebedor?'CONFIRMAR_RETIRADA_PRESENCIAL':'EXPEDIR_PEDIDO',{contaId:conta.id,depositoId:dep,itens:previa.itens,expedidoEm:em,...(retiradaRecebedor?{recebedor:retiradaRecebedor}:{})});
+   await notificarPedidoPortal(tx,e,id,rev+1,retiradaRecebedor?'PEDIDO_RETIRADO':'PEDIDO_EXPEDIDO');
    return {id,revisao:rev+1,faseOperacional:'EXPEDIDO',modalidade:retiradaRecebedor?'RETIRADA':'ENTREGA',expedidoEm:em,contaId:conta.id};
   });
  }
@@ -242,6 +245,7 @@ export class OperacaoAtacadoService{
    }
    await tx.pedidoAtacado.update({where:{id},data:{...data,faseOperacional:fase}});
    await this.comercial.audit(tx,e,a,'PedidoAtacado',id,'OPERACAO_'+d.acao,{anterior:p.faseOperacional,atual:fase,linhas:d.linhas,motivo:d.motivo,carregamentoAnterior:retorno?p.carregamentoItens:undefined});
+   if(d.acao==='INICIAR'||retorno)await notificarPedidoPortal(tx,e,id,p.revisao+1,retorno?'PREPARACAO_REABERTA':'EM_PREPARACAO');
    return {id,faseOperacional:fase,revisao:p.revisao+1};
   });
  }

@@ -110,6 +110,14 @@ export class PortalB2BLojaController{
  @UseGuards(PortalB2BCompradorGuard)
  @Header('Cache-Control','private, no-store')
  pedidos(@Req() req:ReqPortal,@Query('pagina') pagina?:string,@Query('limite') limite?:string){return this.carrinho.listarPedidos(req.compradorPortal,validar(pag,pagina??1),validar(lim,limite??20));}
+ @Get('notificacoes')
+ @UseGuards(PortalB2BCompradorGuard)
+ @Header('Cache-Control','private, no-store')
+ notificacoes(@Req() req:ReqPortal,@Query('pagina') pagina?:string,@Query('limite') limite?:string){return this.carrinho.notificacoes(req.compradorPortal,validar(pag,pagina??1),validar(lim,limite??20));}
+ @Patch('notificacoes/:id/lida')
+ @UseGuards(PortalB2BCompradorGuard)
+ @Header('Cache-Control','private, no-store')
+ lerNotificacao(@Req() req:ReqPortal,@Param('id') notificacaoId:string){return this.carrinho.lerNotificacao(req.compradorPortal,validar(id,notificacaoId),this.token(req));}
  @Get('pedidos/:id')
  @UseGuards(PortalB2BCompradorGuard)
  @Header('Cache-Control','private, no-store')

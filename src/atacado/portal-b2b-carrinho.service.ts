@@ -12,6 +12,7 @@ import {modalidadePortal,snapshotEntregaPortal} from './portal-b2b-entrega.servi
 
 import {horarioSolicitadoDto} from './agenda-retirada-regras';
 import {codigoRetirada} from './codigo-retirada-regras';
+import {notificarPedidoPortal,textosNotificacaoPortal} from './notificacoes-portal-regras';
 import {nomeRetiradaDto,terceiroAutorizado} from './retirada-portal-regras';
 type Tx=Prisma.TransactionClient;
 // Server-owned context only. No controller or module release in this change.
@@ -135,9 +136,36 @@ export class PortalB2BCarrinhoService{
    if(revisado.resposta.confirmacao!==confirmacao)throw new ConflictException('Preços ou condições alterados. Revise a solicitação.');
    const pedido=await this.pedidos.registrarSolicitacaoPortalTx(tx,c.empresaId,c.compradorId,revisado.dados);
    await tx.solicitacaoPedidoPortal.create({data:{empresaId:c.empresaId,compradorId:c.compradorId,chave,hashRequisicao,pedidoId:pedido.id}});
+   await notificarPedidoPortal(tx,c.empresaId,pedido.id,pedido.revisao,'PEDIDO_RECEBIDO');
    const r=await tx.carrinhoCompradorPortal.updateMany({where:{empresaId:c.empresaId,compradorId:c.compradorId,revisao:d.revisao},data:{itens:[],revisao:{increment:1}}});
    if(r.count!==1)throw new ConflictException('Carrinho alterado. Atualize a consulta.');
    return {id:pedido.id,status:pedido.status,total:pedido.total.toString(),criadoEm:pedido.criadoEm,repetido:false};
+  });
+ }
+ private notificacoesProprias(c:Contexto):Prisma.NotificacaoPedidoPortalWhereInput{
+  return {empresaId:c.empresaId,solicitacao:{empresaId:c.empresaId,compradorId:c.compradorId,pedido:{perfilId:c.perfilId}}};
+ }
+ async notificacoes(c:Contexto,pagina=1,limite=20){
+  if(!Number.isSafeInteger(pagina)||pagina<1||pagina>100000||!Number.isSafeInteger(limite)||limite<1||limite>50)throw new BadRequestException('Paginação inválida.');
+  return this.db.$transaction(async tx=>{
+   await this.conta(tx,c);
+   const where=this.notificacoesProprias(c);
+   const [total,naoLidas,itens]=await Promise.all([tx.notificacaoPedidoPortal.count({where}),tx.notificacaoPedidoPortal.count({where:{...where,lidaEm:null}}),tx.notificacaoPedidoPortal.findMany({where,skip:(pagina-1)*limite,take:limite,orderBy:[{criadoEm:'desc'},{id:'desc'}],select:{id:true,pedidoId:true,tipo:true,criadoEm:true,lidaEm:true}})]);
+   return {total,naoLidas,pagina,limite,itens:itens.map(n=>({...n,mensagem:textosNotificacaoPortal[n.tipo as keyof typeof textosNotificacaoPortal]??'Atualização do pedido.'}))};
+  },{isolationLevel:Prisma.TransactionIsolationLevel.RepeatableRead});
+ }
+ async lerNotificacao(c:Contexto,id:string,tokenHttp?:string){
+  return this.comercial.serial(async tx=>{
+   if(tokenHttp!==undefined)await exigirSessaoPortalTx(tx,c,tokenHttp);
+   await this.conta(tx,c);
+   const where={...this.notificacoesProprias(c),id};
+   const n=await tx.notificacaoPedidoPortal.findFirst({where,select:{id:true,lidaEm:true}});
+   if(!n)throw new NotFoundException('Notificação não encontrada.');
+   if(n.lidaEm)return n;
+   const lidaEm=new Date();
+   const r=await tx.notificacaoPedidoPortal.updateMany({where:{...where,lidaEm:null},data:{lidaEm}});
+   if(r.count!==1)throw new ConflictException('Notificação alterada. Atualize a consulta.');
+   return {id,lidaEm};
   });
  }
  private pedidosProprios(c:Contexto):Prisma.PedidoAtacadoWhereInput{
@@ -199,6 +227,7 @@ export class PortalB2BCarrinhoService{
    const r=await tx.pedidoAtacado.updateMany({where:{...this.pedidosProprios(c),id,status:'RASCUNHO',faseOperacional:'AGUARDANDO',revisao:v.data.revisao},data:{status:'CANCELADO',revisao:{increment:1}}});
    if(r.count!==1)throw new ConflictException('Pedido alterado.');
    await tx.logAuditoria.create({data:{empresaId:c.empresaId,entidade:'PedidoAtacado',entidadeId:id,acao:'CANCELAR_PEDIDO_PORTAL',detalhes:JSON.stringify({compradorId:c.compradorId,motivo:v.data.motivo,revisao:p.revisao+1})}});
+   await notificarPedidoPortal(tx,c.empresaId,id,p.revisao+1,'PEDIDO_CANCELADO');
    return {id,status:'CANCELADO',revisao:p.revisao+1};
   });
  }

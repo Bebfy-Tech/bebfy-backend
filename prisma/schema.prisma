@@ -2355,6 +2355,7 @@ model SolicitacaoPedidoPortal {
  pedidoId String
  pedido PedidoAtacado @relation(fields:[empresaId,pedidoId],references:[empresaId,id],onDelete:Restrict)
  criadoEm DateTime @default(now())
+ notificacoes NotificacaoPedidoPortal[]
  @@id([empresaId,compradorId,chave])
  @@unique([empresaId,pedidoId])
  @@index([empresaId,compradorId,criadoEm])
@@ -2367,4 +2368,18 @@ model ConfigEntregaPortalB2B {
  configuracao Json
  atualizadoEm DateTime @updatedAt
  atualizadoPor String
+}
+
+model NotificacaoPedidoPortal {
+ id String @id @default(uuid())
+ empresaId Int
+ pedidoId String
+ solicitacao SolicitacaoPedidoPortal @relation(fields:[empresaId,pedidoId],references:[empresaId,pedidoId],onDelete:Cascade,map:"NotificacaoPedidoPortal_solicitacao_fkey")
+ revisao Int
+ tipo String @db.VarChar(40)
+ criadoEm DateTime @default(now())
+ lidaEm DateTime?
+ @@unique([empresaId,pedidoId,revisao,tipo],map:"NotificacaoPedidoPortal_evento_key")
+ @@index([empresaId,criadoEm,id],map:"NotificacaoPedidoPortal_empresa_data_idx")
+ @@index([empresaId,pedidoId,lidaEm],map:"NotificacaoPedidoPortal_pedido_leitura_idx")
 }
