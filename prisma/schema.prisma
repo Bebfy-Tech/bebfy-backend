@@ -519,6 +519,11 @@ model Produto {
   faixasPreco FaixaPrecoAtacado[]
   saldosDeposito SaldoDeposito[]
   itensTransferencia ItemTransferenciaDeposito[]
+  portalPublicado Boolean @default(false)
+  portalNcmRevisado String? @db.VarChar(8)
+  portalDescricao String? @db.VarChar(1000)
+  portalDestaque Boolean @default(false)
+  portalRevisao Int @default(0)
   catalogoBebidaId String?
   catalogoBebida CatalogoBebida? @relation(fields:[catalogoBebidaId],references:[id],onDelete:Restrict)
   @@unique([empresaId,catalogoBebidaId])

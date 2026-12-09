@@ -30,11 +30,11 @@ export class PortalB2BLeituraService{
    exigirVigencia(tabela);
    const faixas={empresaId:c.empresaId,tabelaId:tabela.id};
    const termo=q.trim(),texto={contains:termo,mode:Prisma.QueryMode.insensitive};
-   const where:Prisma.ProdutoWhereInput={empresaId:c.empresaId,ativo:true,faixasPreco:{some:{...faixas,minimoUnidades:1}},...(categoriaId?{categoriaId,categoria:{empresaId:c.empresaId}}:{}),...(termo?{OR:[{nome:texto},{marca:texto},{codigoBarras:texto}]}:{})};
+   const where:Prisma.ProdutoWhereInput={empresaId:c.empresaId,ativo:true,portalPublicado:true,ncm:{equals:this.db.produto.fields.portalNcmRevisado},faixasPreco:{some:{...faixas,minimoUnidades:1}},...(categoriaId?{categoriaId,categoria:{empresaId:c.empresaId}}:{}),...(termo?{OR:[{nome:texto},{marca:texto},{codigoBarras:texto}]}:{})};
    const [total,itens]=await Promise.all([
     tx.produto.count({where}),
     tx.produto.findMany({where,skip:(pagina-1)*limite,take:limite,orderBy:[{nome:'asc'},{id:'asc'}],select:{
-     id:true,nome:true,marca:true,ml:true,unidadeMedida:true,codigoBarras:true,
+     id:true,nome:true,marca:true,ml:true,unidadeMedida:true,codigoBarras:true,portalDescricao:true,portalDestaque:true,
      categoria:{select:{id:true,nome:true}},foto:{select:{produtoId:true}},
      embalagens:{where:{empresaId:c.empresaId,ativo:true},select:{id:true,nome:true,fatorConversao:true},orderBy:[{fatorConversao:'asc'},{id:'asc'}]},
      faixasPreco:{where:faixas,select:{minimoUnidades:true,precoUnitario:true},orderBy:{minimoUnidades:'asc'}}

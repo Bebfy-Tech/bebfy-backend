@@ -6,6 +6,7 @@ import {ExigirModulo,ModuloAtivoGuard} from '../common/guards/modulo-ativo.guard
 import {CurrentTenant} from '../common/decorators/current-tenant.decorator';
 import {PortalB2BContasService} from './portal-b2b-contas.service';
 import {PortalB2BAcessoService} from './portal-b2b-acesso.service';
+import {PortalB2BVitrineService} from './portal-b2b-vitrine.service';
 import {id,revisao} from './comercial.dto';
 
 function validar<T>(schema:z.ZodType<T>,dados:unknown):T{
@@ -15,7 +16,17 @@ function validar<T>(schema:z.ZodType<T>,dados:unknown):T{
 @UseGuards(JwtAuthGuard,TenantGuard,ModuloAtivoGuard)
 @ExigirModulo('PORTAL_B2B')
 export class PortalB2BAdminController{
- constructor(private readonly contas:PortalB2BContasService,private readonly acesso:PortalB2BAcessoService){}
+ constructor(private readonly contas:PortalB2BContasService,private readonly acesso:PortalB2BAcessoService,private readonly vitrine:PortalB2BVitrineService){}
+ @Get('vitrine')
+ async listarVitrine(@CurrentTenant() e:number,@Req() req:any,@Query('pagina') pagina?:string,@Query('limite') limite?:string,@Query('q') q?:string){
+  await this.acesso.exigirEmpresa(e);
+  return this.vitrine.listar(e,req.user.id,validar(z.coerce.number().int().min(1).max(100000),pagina??1),validar(z.coerce.number().int().min(1).max(50),limite??20),validar(z.string().trim().max(160),q??''));
+ }
+ @Patch('vitrine/:produtoId')
+ async salvarVitrine(@CurrentTenant() e:number,@Req() req:any,@Param('produtoId') produtoId:string,@Body() dados:unknown){
+  await this.acesso.exigirEmpresa(e);
+  return this.vitrine.salvar(e,req.user.id,validar(z.coerce.number().int().min(1).max(2147483647),produtoId),dados);
+ }
  @Get('compradores')
  async listar(@CurrentTenant() e:number,@Req() req:any,@Query('pagina') pagina?:string,@Query('limite') limite?:string,@Query('q') q?:string,@Query('situacao') situacao?:string){
   await this.acesso.exigirEmpresa(e);
