@@ -17,3 +17,15 @@ Escopo: área de compradores com identidade da distribuidora, acesso separado do
 
 ## Limites deste lote
 O serviço não autentica por si só. Não pode ser publicado como controller sem guard dedicado, validação de módulo e política de acesso. Não há credenciais, sessão, catálogo navegável ou pedido criado pelo comprador ainda. A seleção de catálogo por tabela existente é uma proposta conservadora sem alterar políticas de preços; confirmar regras comerciais adicionais antes de expandir.
+
+## Padrão visual aprovado — portal mobile-first
+
+Solicitação expressa do proprietário: portal completo, moderno, bonito e premium, com barra de atividades inferior. Experiência de aplicativo de compras, não de ERP. Preservar escopo comercial e isolamento já definidos.
+
+Proposta de navegação principal: Início, Catálogo, Carrinho, Pedidos e Conta. Barra inferior fixa com ícones e textos, indicador de aba atual, contador de itens do carrinho e área segura do dispositivo. Financeiro, comprovantes, pendências, retornáveis, endereços e configurações de conta acessíveis em Conta e atalhos relevantes no Início, respeitando módulos e autorização. Em desktop manter navegação inferior em composição responsiva; não reproduzir o menu administrativo. Não ocultar conteúdo atrás da barra, manter foco visível, navegação por teclado, contraste, alvos de toque de pelo menos 44px, áreas roláveis e tratamento do teclado virtual. Validar celular e desktop reais.
+
+Início: saudação, marca e identidade visual publicada da distribuidora, busca, categorias, último pedido/status e acesso à recompra (revalidar preço, disponibilidade e autorização; nunca reenviar pedido automaticamente). Catálogo: fotos autorizadas, preços por volume da tabela própria, embalagens/unidades e disponibilidade sem promessas indevidas; filtros e paginação. Carrinho: quantidades, subtotal estimado, mínimo aplicável, endereço autorizado, condições permitidas e revisão antes do envio. Pedidos: acompanhamento por situação, detalhe, histórico e comprovantes permitidos. Conta: informações próprias e segurança da sessão. Recursos de ofertas, favoritos, notificações e busca por código de barras são propostas opcionais, não requisitos já implementados; não criar promoções, frete, crédito ou descontos sem regra comercial definida. Sem checkout externo obrigatório.
+
+Usar identidade visual por tenant (logo, nome, cores publicadas), com contraste seguro e fallback Bebfy. Superfícies neutras, espaçamento consistente, tipografia legível, ações principais em destaque e imagens de produtos. Estados vazios, carregamento, falhas, sessão expirada e módulo desligado devem ser explícitos. Proibir fallback de preço ou dados entre clientes/empresas. Não publicar rotas nem habilitar PORTAL_B2B sem autenticação, guards, autorização e testes previstos.
+
+Evidência 50.1: commit 99b29565a7645eb1121e4616bf217ca380573560, CI 48327600454 concluído com sucesso. A aprovação é do pipeline informado, não homologação integral do portal. A presente revisão é documentação do design; nenhum frontend do comprador foi publicado neste lote.
