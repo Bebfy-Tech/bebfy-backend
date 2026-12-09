@@ -709,6 +709,7 @@ describe('Comercial atacado: API real e isolamento',()=>{
   let fase=await agir('INICIAR',pedido.revisao);
   fase=await agir('SEPARAR',fase.revisao,a.h,{linhas:[{id:itemId,quantidade:2}]});
   fase=await agir('ENVIAR_CONFERENCIA',fase.revisao);
+  expect((await post(op+'/acao',{acao:'CONFERIR',revisao:fase.revisao,linhas:[{id:itemId,quantidade:2}],confirmacaoIndividual:true})).status).toBe(403);
   fase=await agir('CONFERIR',fase.revisao,a.op,{linhas:[{id:itemId,quantidade:2}]});
   fase=await agir('FINALIZAR_CONFERENCIA',fase.revisao,a.op);
   expect((await carrinho.detalhe(ctx,id)).acompanhamentoRetirada?.situacao).toBe('EM_PREPARACAO');
@@ -802,6 +803,33 @@ describe('Comercial atacado: API real e isolamento',()=>{
   expect(await db.contaReceber.findUniqueOrThrow({where:{id:conta!.id}})).toMatchObject({status:'CANCELADO'});
   expect(ok(await get(root+'/'+id),200).linhas[0].disponivel).toBe(0);
   expect(await db.paradaCargaAtacado.count({where:{empresaId:a.e.id,pedidoId:id}})).toBe(0);
+  // A separate pickup order validates the opt-in and the single employee condition.
+  const cfg=await entrega.consultar(a.e.id,gestor.id);
+  await entrega.salvar(a.e.id,gestor.id,{revisao:cfg.revisao,configuracao:{...cfg.configuracao,conferenciaIndividualRetirada:true}});
+  const carrinhoAtual=await carrinho.consultar(ctx);
+  const novoCarrinho=await carrinho.salvar(ctx,{revisao:carrinhoAtual.revisao,itens:[{produtoId:produto.id,embalagemId:null,quantidade:2}]});
+  const novoDados={...dadosPedido,revisao:novoCarrinho.revisao};
+  const novoQuote=await carrinho.revisarPedido(ctx,novoDados);
+  const novo=await carrinho.enviarPedido(ctx,{...novoDados,chave:randomUUID(),confirmacao:novoQuote.confirmacao});
+  vi.stubEnv('BEBFY_HOMOLOGAR_RETIRADA','true');
+  try{ok(await post('/atacado/pedidos/'+novo.id+'/aprovar',{revisao:0,depositoId,horas:24}));}finally{vi.unstubAllEnvs()}
+  const np=await db.pedidoAtacado.findUniqueOrThrow({where:{id:novo.id},include:{itens:true}});
+  const novoOp='/atacado/operacao/'+novo.id;
+  const acaoNovo=(acao:string,revisao:number,extra:object={})=>post(novoOp+'/acao',{acao,revisao,...extra});
+  let nf=ok(await acaoNovo('INICIAR',np.revisao));
+  nf=ok(await acaoNovo('SEPARAR',nf.revisao,{linhas:[{id:np.itens[0].id,quantidade:2}]}));
+  nf=ok(await acaoNovo('ENVIAR_CONFERENCIA',nf.revisao));
+  expect((await acaoNovo('CONFERIR',nf.revisao,{linhas:[{id:np.itens[0].id,quantidade:2}]})).status).toBe(403);
+  await db.funcionario.update({where:{id:a.operador.id},data:{ativo:false}});
+  nf=ok(await acaoNovo('CONFERIR',nf.revisao,{linhas:[{id:np.itens[0].id,quantidade:2}]}));
+  expect((await acaoNovo('FINALIZAR_CONFERENCIA',nf.revisao)).status).toBe(400);
+  nf=ok(await acaoNovo('FINALIZAR_CONFERENCIA',nf.revisao,{confirmacaoIndividual:true}));
+  const audit=await db.logAuditoria.findFirstOrThrow({where:{empresaId:a.e.id,entidadeId:novo.id,acao:'OPERACAO_FINALIZAR_CONFERENCIA'}});
+  expect(JSON.parse(audit.detalhes!)).toMatchObject({conferenciaIndividual:true,confirmacaoIndividual:true});
+  nf=ok(await post(novoOp+'/carregamento',{revisao:nf.revisao,linhas:[{itemId:np.itens[0].id,loteId:null,quantidade:2}]}));
+  const novoCodigo=(await carrinho.detalhe(ctx,novo.id)).codigoRetirada;
+  ok(await post(novoOp+'/retirada',{revisao:nf.revisao,recebedor:'Recebedor QA',confirmacaoPresencial:true,codigo:novoCodigo}));
+  expect((await saldo()).quantidade).toBe(8);expect((await saldo()).reservada).toBe(0);
  });
  it('portal: capacidade de retirada concorrente sem reserva de estoque',async()=>{
   const a=await tenant(),b=await tenant(),server=app.getHttpServer(),root='/atacado/devolucoes/retiradas';

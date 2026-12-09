@@ -14,7 +14,7 @@ import {validarFase,validarLinhas,exigirCompleto} from './operacao-regras';
 import type {AcaoOperacional} from './operacao-regras';
 import {modalidadeOperacional,validarRecebedorRetirada,terceiroAutorizado,exigirTerceiroAutorizado} from './retirada-portal-regras';
 import {exigirCodigoRetirada} from './codigo-retirada-regras';
-import {snapshotEntregaPortal} from './portal-b2b-entrega.service';
+import {snapshotEntregaPortal,permiteConferenciaIndividualTx} from './portal-b2b-entrega.service';
 function atendimentoOperacional(condicoes:Prisma.JsonValue,gestor:boolean){
  const cond=condicoes as {entregaPortal?:unknown};
  if(cond.entregaPortal===undefined)return null;
@@ -38,7 +38,7 @@ function condicaoFase(f:FiltroPreparacao,agora:Date):Prisma.PedidoAtacadoWhereIn
 }
 type LinhaCarga={itemId:string;loteId:number|null;quantidade:number};
 type DadosCarga={revisao:number;linhas:LinhaCarga[]};
-type Dados={revisao:number;acao:AcaoOperacional;linhas?:{id:string;quantidade:number}[];motivo?:string};
+type Dados={revisao:number;acao:AcaoOperacional;linhas?:{id:string;quantidade:number}[];motivo?:string;confirmacaoIndividual?:boolean};
 @Injectable()
 export class OperacaoAtacadoService{
  constructor(private readonly db:PrismaService,private readonly comercial:ComercialService,private readonly pedidos:PedidosService){}
@@ -63,6 +63,7 @@ export class OperacaoAtacadoService{
    // Use JSON path for pickup, and include legacy orders without a portal snapshot in delivery.
    const entrega:Prisma.PedidoAtacadoWhereInput={OR:[{condicoes:{path:['entregaPortal','modalidade'],equals:'ENTREGA'}},{condicoes:{path:['entregaPortal'],equals:Prisma.DbNull}}]};
    const base:Prisma.PedidoAtacadoWhereInput={empresaId:e,status:{in:['RESERVADO','EXPEDIDO']},...(deps?{depositoId:{in:deps}}:{}),...(modalidade==='RETIRADA'?retirada:modalidade==='ENTREGA'?entrega:{})};
+   const conferenciaIndividual=gestor&&await permiteConferenciaIndividualTx(tx,e,a);
    const agora=new Date(),where:Prisma.PedidoAtacadoWhereInput={AND:[base,condicaoFase(fase,agora)]};
    const [total,itens,contagens]=await Promise.all([
     tx.pedidoAtacado.count({where}),
@@ -73,7 +74,7 @@ export class OperacaoAtacadoService{
     const cond=condicoes as {clienteNome?:string;entregaPortal?:unknown;agendaRetiradaConfirmada?:string};
     const snap=snapshotEntregaPortal.safeParse(cond.entregaPortal);
     const horario=snap.success&&snap.data.modalidade==='RETIRADA'?snap.data.horarioRetiradaSolicitado??null:null;
-    return {...p,modalidade:modalidadeOperacional(condicoes),clienteNome:cond.clienteNome??'',horarioRetiradaSolicitado:horario,vagaConfirmada:!!horario&&cond.agendaRetiradaConfirmada===horario,itens:itens.map(({snapshot,...i})=>({...i,produtoNome:(snapshot as {produtoNome?:string}).produtoNome??'',embalagemNome:(snapshot as {embalagemNome?:string}).embalagemNome??''}))};
+    return {...p,conferenciaIndividualPermitida:conferenciaIndividual&&modalidadeOperacional(condicoes)==='RETIRADA',modalidade:modalidadeOperacional(condicoes),clienteNome:cond.clienteNome??'',horarioRetiradaSolicitado:horario,vagaConfirmada:!!horario&&cond.agendaRetiradaConfirmada===horario,itens:itens.map(({snapshot,...i})=>({...i,produtoNome:(snapshot as {produtoNome?:string}).produtoNome??'',embalagemNome:(snapshot as {embalagemNome?:string}).embalagemNome??''}))};
    })};
   },{isolationLevel:Prisma.TransactionIsolationLevel.RepeatableRead});
  }
@@ -229,6 +230,8 @@ export class OperacaoAtacadoService{
    if(!p.depositoId||p.status!=='RESERVADO'||p.revisao!==d.revisao)throw new ConflictException('Pedido sem reserva ativa ou alterado.');
    const gestor=await this.acesso(tx,e,a,p.depositoId);
    validarFase(p.faseOperacional,d.acao);
+   const individual=['CONFERIR','FINALIZAR_CONFERENCIA'].includes(d.acao)&&p.separadorId===a&&gestor&&modalidadeOperacional(p.condicoes)==='RETIRADA'&&await permiteConferenciaIndividualTx(tx,e,a);
+   if(individual&&d.acao==='FINALIZAR_CONFERENCIA'&&d.confirmacaoIndividual!==true)throw new BadRequestException('Confirme que realizou uma segunda conferência física independente da separação.');
    const retorno=['REABRIR','DEVOLVER_SEPARACAO'].includes(d.acao);
    if(!retorno&&(!p.reservaAte||p.reservaAte<=new Date()))throw new ConflictException('Reserva vencida. Solicite devolução física e liberação.');
    if(retorno&&(!gestor||!d.motivo||d.motivo.trim().length<3))throw new BadRequestException('Devolução exige gestor e justificativa.');
@@ -248,7 +251,7 @@ export class OperacaoAtacadoService{
     case 'SEPARAR':
     case 'CONFERIR':{
      if(d.acao==='SEPARAR'&&p.separadorId!==a)throw new ForbiddenException('Separação atribuída a outro operador.');
-     if(d.acao==='CONFERIR'&&p.separadorId===a)throw new ForbiddenException('A conferência exige outro funcionário.');
+     if(d.acao==='CONFERIR'&&p.separadorId===a&&!individual)throw new ForbiddenException('A conferência exige outro funcionário.');
      if(d.acao==='CONFERIR'&&p.conferenteId&&p.conferenteId!==a)throw new ForbiddenException('Conferência atribuída a outro operador.');
      const campo=d.acao==='SEPARAR'?'separadas':'conferidas';
      for(const i of validarLinhas(p.itens,d.linhas??[],campo))await tx.itemPedidoAtacado.update({where:{id:i.id},data:{[campo]:i.quantidade}});
@@ -259,7 +262,7 @@ export class OperacaoAtacadoService{
      if(p.separadorId!==a)throw new ForbiddenException('Separação atribuída a outro operador.');
      exigirCompleto(p.itens,'separadas');fase='CONFERENCIA';break;
     case 'FINALIZAR_CONFERENCIA':
-     if(p.conferenteId!==a||p.separadorId===a)throw new ForbiddenException('A finalização cabe ao conferente independente.');
+     if(p.conferenteId!==a||p.separadorId===a&&!individual)throw new ForbiddenException('A finalização cabe ao conferente independente.');
      exigirCompleto(p.itens,'conferidas');fase='CONFERIDO';data.conferenciaEm=new Date();break;
     case 'DEVOLVER_SEPARACAO':
      await tx.itemPedidoAtacado.updateMany({where:{empresaId:e,pedidoId:id},data:{conferidas:0}});
@@ -269,7 +272,7 @@ export class OperacaoAtacadoService{
      fase='AGUARDANDO';data.separadorId=null;data.conferenteId=null;data.separacaoEm=null;data.conferenciaEm=null;break;
    }
    await tx.pedidoAtacado.update({where:{id},data:{...data,faseOperacional:fase}});
-   await this.comercial.audit(tx,e,a,'PedidoAtacado',id,'OPERACAO_'+d.acao,{anterior:p.faseOperacional,atual:fase,linhas:d.linhas,motivo:d.motivo,carregamentoAnterior:retorno?p.carregamentoItens:undefined});
+   await this.comercial.audit(tx,e,a,'PedidoAtacado',id,'OPERACAO_'+d.acao,{anterior:p.faseOperacional,atual:fase,linhas:d.linhas,motivo:d.motivo,carregamentoAnterior:retorno?p.carregamentoItens:undefined,conferenciaIndividual:individual,confirmacaoIndividual:individual&&d.acao==='FINALIZAR_CONFERENCIA'});
    if(d.acao==='INICIAR'||retorno)await notificarPedidoPortal(tx,e,id,p.revisao+1,retorno?'PREPARACAO_REABERTA':'EM_PREPARACAO');
    return {id,faseOperacional:fase,revisao:p.revisao+1};
   });

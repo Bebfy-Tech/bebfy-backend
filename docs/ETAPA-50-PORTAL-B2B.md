@@ -121,3 +121,6 @@ CI retirada backend 48373505014 aprovado. Diário de devoluções aceita parada 
 
 ## 50.7i — homologação operacional de retirada (primeira rodada)
 Configuração do depósito de retirada por empresa, validando depósito ativo e apto para venda. Aprovação de retirada exclusivamente no ambiente NODE_ENV=test, com BEBFY_HOMOLOGAR_RETIRADA=true de escopo restrito ao teste. Em qualquer outro ambiente, e para frete pago, bloqueio preservado. A aprovação exige depósito configurado, vaga confirmada quando agendada e prazo cobrindo o intervalo inteiro. Jornada de teste substitui a reserva simulada pela aprovação HTTP real, seguida de separação, conferência, código, terceiros, retirada, devolução e notificações. CI pendente; portal público continua indisponível. Sem liberar produção. Ainda pendem teste HTTP positivo integral do comprador, teste navegador específico, configuração e validação de horários/local, operação com um único funcionário e decisão de liberação comercial.
+
+### 50.7i — operação individual
+Exceção opt-in por empresa, somente retirada, gestor e um único funcionário operacional ativo. Mantém separação, conferência de quantidades e lotes, confirmação explícita de segunda conferência física, auditoria e código. Dois operadores ativos mantêm segregação. Teste de integração acrescentado. Gate de produção intacto.

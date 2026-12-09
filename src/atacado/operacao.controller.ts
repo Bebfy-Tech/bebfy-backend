@@ -8,7 +8,7 @@ import {CurrentTenant} from '../common/decorators/current-tenant.decorator';
 import {id,revisao} from './comercial.dto';
 import {OperacaoAtacadoService,FILTROS_PREPARACAO,FILTROS_MODALIDADE} from './operacao.service';
 import {ACOES_OPERACIONAIS} from './operacao-regras';
-const dto=z.object({revisao,acao:z.enum(ACOES_OPERACIONAIS),linhas:z.array(z.object({id,quantidade:z.number().int().min(0).max(1000000000)}).strict()).min(1).max(100).optional(),motivo:z.string().trim().min(3).max(500).optional()}).strict();
+const dto=z.object({revisao,acao:z.enum(ACOES_OPERACIONAIS),linhas:z.array(z.object({id,quantidade:z.number().int().min(0).max(1000000000)}).strict()).min(1).max(100).optional(),motivo:z.string().trim().min(3).max(500).optional(),confirmacaoIndividual:z.literal(true).optional()}).strict();
 const cargaDto=z.object({revisao,linhas:z.array(z.object({itemId:id,loteId:z.number().int().positive().max(2147483647).nullable(),quantidade:z.number().int().positive().max(1000000000)}).strict()).min(1).max(10000)}).strict();
 @Controller('atacado/operacao')
 @UseGuards(JwtAuthGuard,TenantGuard,ModuloAtivoGuard)

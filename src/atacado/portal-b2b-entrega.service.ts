@@ -17,6 +17,7 @@ const regiao=z.object({id:z.string().uuid(),nome:z.string().trim().min(2).max(10
 import {horariosSolicitaveis,horarioSolicitadoDto,validarHorarioSolicitado} from './agenda-retirada-regras';
 const preparacaoMinutos=z.number().int().min(5).max(1440);
 const config=z.object({
+ conferenciaIndividualRetirada:z.boolean().optional(),
  depositoRetiradaId:z.string().trim().min(1).max(120).nullable().optional(),
  preparacaoRetiradaMinutos:preparacaoMinutos.nullable().optional(),agendamentoRetiradaAtivo:z.boolean().optional(),capacidadeRetiradaPorHorario:z.number().int().min(1).max(100).optional(),
  entregaAtiva:z.boolean(),retiradaAtiva:z.boolean(),
@@ -30,7 +31,7 @@ const config=z.object({
 });
 const editar=z.object({revisao,configuracao:config}).strict();
 type Config=z.output<typeof config>;
-const padrao=():Config=>({capacidadeRetiradaPorHorario:5,agendamentoRetiradaAtivo:false,preparacaoRetiradaMinutos:null,entregaAtiva:false,retiradaAtiva:false,enderecoRetirada:'',instrucoes:'',horariosEntrega:[],horariosRetirada:[],regioes:[]});
+const padrao=():Config=>({conferenciaIndividualRetirada:false,capacidadeRetiradaPorHorario:5,agendamentoRetiradaAtivo:false,preparacaoRetiradaMinutos:null,entregaAtiva:false,retiradaAtiva:false,enderecoRetirada:'',instrucoes:'',horariosEntrega:[],horariosRetirada:[],regioes:[]});
 function validar<T>(s:z.ZodType<T>,v:unknown):T{const r=s.safeParse(v);if(!r.success)throw new BadRequestException('Confira as regiões, faixas de CEP, valores e horários.');return r.data;}
 function ler(v:unknown):Config{return v==null?padrao():{...padrao(),...validar(config,v)};}
 // Only explicit confirmations consume capacity; cancelled/expired orders release it.
@@ -57,6 +58,13 @@ export async function confirmarVagaRetiradaTx(tx:Tx,e:number,horario:string,ende
  const c=ler(row.configuracao);
  if(c.enderecoRetirada!==endereco||!horariosSolicitaveis(c).includes(horario))throw new ConflictException('Horário ou local de retirada indisponível.');
  if(((await ocupacaoAgenda(tx,e,[horario])).get(horario)??0)>=(c.capacidadeRetiradaPorHorario??5))throw new ConflictException('Capacidade do horário esgotada.');
+}
+// Exception restricted to pickup, explicit company opt-in and one active operational employee.
+export async function permiteConferenciaIndividualTx(tx:Tx,e:number,a:string){
+ const row=await tx.configEntregaPortalB2B.findUnique({where:{empresaId:e}});
+ if(!row||ler(row.configuracao).conferenciaIndividualRetirada!==true)return false;
+ const ativos=await tx.funcionario.findMany({where:{empresaId:e,ativo:true,cargo:{in:['PROPRIETARIO','ADMINISTRADOR','GERENTE','ESTOQUISTA']}},select:{id:true},take:2});
+ return ativos.length===1&&ativos[0].id===a;
 }
 export async function exigirDepositoRetiradaTx(tx:Tx,e:number,depositoId:string){
  const row=await tx.configEntregaPortalB2B.findUnique({where:{empresaId:e}});
@@ -110,7 +118,7 @@ export class PortalB2BEntregaService{
    if(atual.revisao!==d.revisao)throw new ConflictException('Configuração alterada. Atualize a consulta.');
    const dados={configuracao:JSON.parse(JSON.stringify(d.configuracao)) as Prisma.InputJsonValue,atualizadoPor:ator};
    const r=atual.revisao?await tx.configEntregaPortalB2B.update({where:{empresaId:e},data:{...dados,revisao:{increment:1}}}):await tx.configEntregaPortalB2B.create({data:{empresaId:e,...dados}});
-   await this.comercial.audit(tx,e,ator,'ConfigEntregaPortalB2B',String(e),'CONFIGURAR_ENTREGA_PORTAL',{revisao:r.revisao,entregaAtiva:d.configuracao.entregaAtiva,retiradaAtiva:d.configuracao.retiradaAtiva,preparacaoRetiradaMinutos:d.configuracao.preparacaoRetiradaMinutos??null,agendamentoRetiradaAtivo:d.configuracao.agendamentoRetiradaAtivo===true,capacidadeRetiradaPorHorario:d.configuracao.capacidadeRetiradaPorHorario??5});
+   await this.comercial.audit(tx,e,ator,'ConfigEntregaPortalB2B',String(e),'CONFIGURAR_ENTREGA_PORTAL',{revisao:r.revisao,entregaAtiva:d.configuracao.entregaAtiva,retiradaAtiva:d.configuracao.retiradaAtiva,preparacaoRetiradaMinutos:d.configuracao.preparacaoRetiradaMinutos??null,agendamentoRetiradaAtivo:d.configuracao.agendamentoRetiradaAtivo===true,capacidadeRetiradaPorHorario:d.configuracao.capacidadeRetiradaPorHorario??5,conferenciaIndividualRetirada:d.configuracao.conferenciaIndividualRetirada===true});
    return {revisao:r.revisao,configuracao:ler(r.configuracao),atualizadoEm:r.atualizadoEm};
   });
  }
