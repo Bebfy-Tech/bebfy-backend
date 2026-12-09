@@ -172,6 +172,11 @@ describe('Comercial atacado: API real e isolamento',()=>{
   expect((await request(app.getHttpServer()).patch(loja+'/carrinho').set(a.h).send({revisao:0,itens:[]})).status).toBe(401);
   expect((await request(app.getHttpServer()).patch(loja+'/carrinho').set(portalHeaders).send({revisao:0,itens:[]})).status).toBe(403);
   for(const rota of ['revisar','enviar'])expect((await request(app.getHttpServer()).post(loja+'/carrinho/'+rota).set(portalHeaders).send({})).status).toBe(403);
+  expect((await request(app.getHttpServer()).patch(loja+'/conta').set(a.h).send({})).status).toBe(401);
+  expect((await request(app.getHttpServer()).patch(loja+'/conta').set(portalHeaders).send({})).status).toBe(403);
+  expect((await request(app.getHttpServer()).post(loja+'/enderecos').set(portalHeaders).send({})).status).toBe(403);
+  expect((await request(app.getHttpServer()).patch(loja+'/enderecos/'+randomUUID()).set(portalHeaders).send({})).status).toBe(403);
+  expect((await request(app.getHttpServer()).patch(loja+'/enderecos/'+randomUUID()+'/inativar').set(portalHeaders).send({})).status).toBe(403);
   for(const rota of ['visual','catalogo','categorias','catalogo/1/foto','conta','enderecos','carrinho','pedidos','financeiro']){
    expect((await request(app.getHttpServer()).get(loja+'/'+rota).set('x-tenant',a.e.slug).set('Authorization','Bearer '+'A'.repeat(43))).status).toBe(403);
   }
@@ -291,12 +296,22 @@ describe('Comercial atacado: API real e isolamento',()=>{
   await expect(svc.meusDados({...c,empresaId:b.e.id})).rejects.toMatchObject({status:401});
   await expect(svc.meusDados({...c,perfilId:vizinho.perfilId})).rejects.toMatchObject({status:401});
   await expect(svc.editarDados(c,{revisao:2,nome:'Novo contato',telefone:null,perfilId:vizinho.perfilId})).rejects.toMatchObject({status:400});
-  const editado=await svc.editarDados(c,{revisao:2,nome:'Novo contato',telefone:'62988888888'});
+  const sessao=await contas.autenticar(a.e.id,'mercado-qa@example.invalid',senha);
+  const alteracao={revisao:2,nome:'Novo contato',telefone:'62988888888'};
+  await expect(svc.editarDados(c,alteracao,'A'.repeat(43))).rejects.toMatchObject({status:401});
+  await expect(svc.editarDados(vizinho,alteracao,sessao.token)).rejects.toMatchObject({status:401});
+  await expect(svc.editarDados(c,alteracao,sessao.token)).rejects.toMatchObject({status:403});
+  expect((await svc.meusDados(c)).revisao).toBe(2);
+  const editado=await svc.editarDados(c,alteracao);
   expect(editado).toMatchObject({nome:'Novo contato',revisao:3});
   await expect(svc.editarDados(c,{revisao:2,nome:'Desatualizado',telefone:null})).rejects.toMatchObject({status:409});
   expect((await db.perfilClienteB2B.findUniqueOrThrow({where:{id:c.perfilId},include:{cliente:true}})).cliente.nome).toBe('Mercado QA');
   const endereco={revisao:0,nome:'Matriz',cep:'74000-000',logradouro:'Rua QA',numero:'100',complemento:'Loja 1',bairro:'Centro',cidade:'Goiânia',uf:'GO'};
+  await expect(svc.salvarEndereco(c,endereco,undefined,sessao.token)).rejects.toMatchObject({status:403});
   const criado=await svc.salvarEndereco(c,endereco);
+  await expect(svc.inativarEndereco(c,criado.endereco.id,{revisao:1},sessao.token)).rejects.toMatchObject({status:403});
+  await contas.sair(a.e.id,sessao.token);
+  await expect(svc.salvarEndereco(c,{...endereco,revisao:1},criado.endereco.id,sessao.token)).rejects.toMatchObject({status:401});
   expect(criado.revisao).toBe(1);expect(criado.endereco.endereco).toContain('CEP 74000-000');
   expect((await svc.enderecos(c)).itens).toHaveLength(1);expect((await svc.enderecos(vizinho)).itens).toHaveLength(0);
   await expect(svc.salvarEndereco(vizinho,endereco,criado.endereco.id)).rejects.toMatchObject({status:404});

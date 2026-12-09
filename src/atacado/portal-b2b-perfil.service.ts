@@ -4,10 +4,10 @@ import {z} from 'zod';
 import {PrismaService} from '../core/prisma/prisma.service';
 import {ComercialService} from './comercial.service';
 import {testeExpirado} from '../core/auth/teste-acesso';
+import {exigirSessaoPortalTx} from './portal-b2b-sessao-tx';
 
 type Tx=Prisma.TransactionClient;
-// Internal only: this context must be obtained from the portal guard, not a DTO.
-// Before HTTP exposure, require module entitlement and revalidate session in write transactions.
+// HTTP context originates exclusively from the buyer guard; mutations revalidate the token in the transaction.
 type Contexto=Readonly<{empresaId:number;compradorId:string;perfilId:string}>;
 const dadosConta=z.object({revisao:z.number().int().nonnegative().max(2147483646),nome:z.string().trim().min(2).max(120),telefone:z.string().trim().regex(/^\d{10,11}$/).nullable()}).strict();
 const dadosEndereco=z.object({
@@ -38,10 +38,11 @@ export class PortalB2BPerfilService{
    return dados;
   },{isolationLevel:Prisma.TransactionIsolationLevel.RepeatableRead});
  }
- async editarDados(c:Contexto,dados:unknown){
+ async editarDados(c:Contexto,dados:unknown,tokenHttp?:string){
   const v=dadosConta.safeParse(dados);if(!v.success)throw new BadRequestException('Dados inválidos.');
   const {revisao,nome,telefone}=v.data;
   return this.comercial.serial(async tx=>{
+   if(tokenHttp!==undefined)await exigirSessaoPortalTx(tx,c,tokenHttp);
    const atual=await this.conta(tx,c);
    if(atual.revisao!==revisao)throw new ConflictException('Conta alterada. Atualize a consulta.');
    const nova=await tx.compradorPortalB2B.update({where:{empresaId_id:{empresaId:c.empresaId,id:c.compradorId}},data:{nome,telefone,revisao:{increment:1}},select:selectConta});
@@ -56,13 +57,14 @@ export class PortalB2BPerfilService{
    return {revisao:conta.perfil!.revisao,itens};
   },{isolationLevel:Prisma.TransactionIsolationLevel.RepeatableRead});
  }
- async salvarEndereco(c:Contexto,dados:unknown,id?:string){
+ async salvarEndereco(c:Contexto,dados:unknown,id?:string,tokenHttp?:string){
   const v=dadosEndereco.safeParse(dados);if(!v.success)throw new BadRequestException('Endereço inválido.');
   const d=v.data;
   const cep=d.cep.replace(/-/g,'');
   const endereco=[d.logradouro+', '+d.numero,d.complemento,d.bairro,d.cidade+' - '+d.uf,'CEP '+cep.slice(0,5)+'-'+cep.slice(5)].filter(Boolean).join(', ');
   if(endereco.length>500)throw new BadRequestException('Endereço excede 500 caracteres.');
   return this.comercial.serial(async tx=>{
+   if(tokenHttp!==undefined)await exigirSessaoPortalTx(tx,c,tokenHttp);
    const conta=await this.conta(tx,c);
    if(conta.perfil!.revisao!==d.revisao)throw new ConflictException('Endereços alterados. Atualize a consulta.');
    const where={empresaId:c.empresaId,perfilId:c.perfilId};
@@ -75,9 +77,10 @@ export class PortalB2BPerfilService{
    return {revisao:p.revisao,endereco:atual};
   });
  }
- async inativarEndereco(c:Contexto,id:string,dados:unknown){
+ async inativarEndereco(c:Contexto,id:string,dados:unknown,tokenHttp?:string){
   const v=revisaoDto.safeParse(dados);if(!v.success)throw new BadRequestException('Revisão inválida.');
   return this.comercial.serial(async tx=>{
+   if(tokenHttp!==undefined)await exigirSessaoPortalTx(tx,c,tokenHttp);
    const conta=await this.conta(tx,c);
    if(conta.perfil!.revisao!==v.data.revisao)throw new ConflictException('Endereços alterados. Atualize a consulta.');
    const r=await tx.enderecoClienteB2B.updateMany({where:{empresaId:c.empresaId,perfilId:c.perfilId,id,ativo:true},data:{ativo:false}});

@@ -98,5 +98,20 @@ export class PortalB2BLojaController{
  @UseGuards(PortalB2BCompradorGuard)
  @Header('Cache-Control','private, no-store')
  recompra(@Req() req:ReqPortal,@Param('id') pedidoId:string){return this.carrinho.revisarRecompra(req.compradorPortal,validar(id,pedidoId));}
- // Profile mutations remain internal until the same transactional checks are applied.
+ @Patch('conta')
+ @UseGuards(PortalB2BCompradorGuard)
+ @Header('Cache-Control','private, no-store')
+ editarConta(@Req() req:ReqPortal,@Body() body:unknown){return this.perfil.editarDados(req.compradorPortal,body,this.token(req));}
+ @Post('enderecos')
+ @UseGuards(PortalB2BCompradorGuard)
+ @Header('Cache-Control','private, no-store')
+ criarEndereco(@Req() req:ReqPortal,@Body() body:unknown){return this.perfil.salvarEndereco(req.compradorPortal,body,undefined,this.token(req));}
+ @Patch('enderecos/:id')
+ @UseGuards(PortalB2BCompradorGuard)
+ @Header('Cache-Control','private, no-store')
+ editarEndereco(@Req() req:ReqPortal,@Param('id') enderecoId:string,@Body() body:unknown){return this.perfil.salvarEndereco(req.compradorPortal,body,validar(id,enderecoId),this.token(req));}
+ @Patch('enderecos/:id/inativar')
+ @UseGuards(PortalB2BCompradorGuard)
+ @Header('Cache-Control','private, no-store')
+ inativarEndereco(@Req() req:ReqPortal,@Param('id') enderecoId:string,@Body() body:unknown){return this.perfil.inativarEndereco(req.compradorPortal,validar(id,enderecoId),body,this.token(req));}
 }
