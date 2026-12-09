@@ -13,6 +13,11 @@ const tituloSelect={id:true,valor:true,valorBaixado:true,status:true,dataVencime
 function tituloPublico(t:Prisma.ContaReceberGetPayload<{select:typeof tituloSelect}>){
  return {...t,valor:t.valor.toString(),valorBaixado:t.valorBaixado.toString(),saldo:Prisma.Decimal.max(0,t.valor.minus(t.valorBaixado)).toString(),vencido:t.status==='PENDENTE'&&t.dataVencimento<diaComercial()&&t.valor.gt(t.valorBaixado)};
 }
+const baixaSelect={id:true,contaReceberId:true,principal:true,juros:true,multa:true,desconto:true,forma:true,estornoDeId:true,criadoEm:true} as const;
+type Baixa=Prisma.BaixaFinanceiraGetPayload<{select:typeof baixaSelect}>;
+function baixaPublica(b:Baixa,estornado:boolean){
+ return {id:b.id,tituloId:b.contaReceberId,principal:b.principal.toString(),juros:b.juros.toString(),multa:b.multa.toString(),desconto:b.desconto.toString(),valorLiquido:b.principal.plus(b.juros).plus(b.multa).minus(b.desconto).toString(),forma:b.forma,criadoEm:b.criadoEm,estornoDeId:b.estornoDeId,situacao:b.estornoDeId?'ESTORNO':estornado?'ESTORNADO':'REGISTRADO',comprovanteDisponivel:!b.estornoDeId&&!estornado&&b.principal.gt(0)};
+}
 @Injectable()
 export class PortalB2BFinanceiroService{
  constructor(private readonly db:PrismaService){}
@@ -46,6 +51,39 @@ export class PortalB2BFinanceiroService{
    if(!pedido)throw new NotFoundException('Pedido não encontrado.');
    const conta=await tx.contaReceber.findFirst({where:{empresaId:c.empresaId,clienteId:p.clienteId,chaveLancamento:'ATACADO:'+pedido.id,status:{in:['PENDENTE','PAGO']}},select:tituloSelect});
    return {pedidoId:pedido.id,statusPedido:pedido.status,totalPedido:pedido.total.toString(),titulo:conta?tituloPublico(conta):null};
+  },{isolationLevel:Prisma.TransactionIsolationLevel.RepeatableRead});
+ }
+ // All queries start from an authorized receivable, never an arbitrary payment ID.
+ private async escopoTitulos(tx:Tx,c:Contexto,pedidoId?:string):Promise<Prisma.ContaReceberWhereInput>{
+  const p=await this.perfil(tx,c,pedidoId===undefined);
+  const where={empresaId:c.empresaId,clienteId:p.clienteId};
+  if(pedidoId===undefined)return where;
+  const pedido=await tx.pedidoAtacado.findFirst({where:{empresaId:c.empresaId,perfilId:c.perfilId,id:pedidoId,solicitacaoPortal:{empresaId:c.empresaId,compradorId:c.compradorId}},select:{id:true}});
+  if(!pedido)throw new NotFoundException('Pedido não encontrado.');
+  return {...where,chaveLancamento:'ATACADO:'+pedido.id};
+ }
+ async pagamentos(c:Contexto,pagina=1,limite=20,pedidoId?:string){
+  if(!Number.isSafeInteger(pagina)||pagina<1||pagina>100000||!Number.isSafeInteger(limite)||limite<1||limite>50)throw new BadRequestException('Paginação inválida.');
+  return this.db.$transaction(async tx=>{
+   const escopo=await this.escopoTitulos(tx,c,pedidoId);
+   // Retain history of cancelled titles, including the original receipt and its reversal.
+   const where:Prisma.BaixaFinanceiraWhereInput={contaPagarId:null,contaReceber:escopo};
+   const [total,rows]=await Promise.all([tx.baixaFinanceira.count({where}),tx.baixaFinanceira.findMany({where,select:baixaSelect,orderBy:[{criadoEm:'desc'},{id:'desc'}],skip:(pagina-1)*limite,take:limite})]);
+   const estornos=await tx.baixaFinanceira.findMany({where:{...where,estornoDeId:{in:rows.filter(b=>!b.estornoDeId).map(b=>b.id)}},select:{estornoDeId:true,contaReceberId:true}});
+   const revertidas=new Set(estornos.map(b=>b.contaReceberId+':'+b.estornoDeId));
+   return {total,pagina,limite,itens:rows.map(b=>baixaPublica(b,revertidas.has(b.contaReceberId+':'+b.id)))};
+  },{isolationLevel:Prisma.TransactionIsolationLevel.RepeatableRead});
+ }
+ async comprovante(c:Contexto,baixaId:string,pedidoId?:string){
+  return this.db.$transaction(async tx=>{
+   const escopo=await this.escopoTitulos(tx,c,pedidoId);
+   const baixa=await tx.baixaFinanceira.findFirst({where:{id:baixaId,contaPagarId:null,estornoDeId:null,principal:{gt:0},contaReceber:escopo},select:{...baixaSelect,contaReceber:{select:{...tituloSelect,cliente:{select:{nome:true}},empresa:{select:{nomeFantasia:true}}}}}});
+   if(!baixa?.contaReceber)throw new NotFoundException('Comprovante indisponível.');
+   const estorno=await tx.baixaFinanceira.findFirst({where:{contaReceberId:baixa.contaReceberId,estornoDeId:baixa.id},select:{id:true,criadoEm:true}});
+   // Never issue an active receipt for reversed/cancelled entries.
+   if(estorno||baixa.contaReceber.status==='CANCELADO')throw new NotFoundException('Comprovante indisponível ou estornado.');
+   const {contaReceber,...b}=baixa;
+   return {tipo:'COMPROVANTE_REGISTRO_RECEBIMENTO',referencia:b.id,emitidoEm:new Date(),distribuidora:contaReceber.empresa.nomeFantasia,cliente:contaReceber.cliente?.nome??null,pagamento:baixaPublica(b,false),titulo:tituloPublico(contaReceber),aviso:'Registro interno de recebimento da distribuidora. Não é documento fiscal nem comprovante bancário. Consulte a situação atual em caso de estorno.'};
   },{isolationLevel:Prisma.TransactionIsolationLevel.RepeatableRead});
  }
  async retornaveis(c:Contexto){
