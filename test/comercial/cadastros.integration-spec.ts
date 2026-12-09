@@ -681,6 +681,8 @@ describe('Comercial atacado: API real e isolamento',()=>{
   fase=await agir('FINALIZAR_CONFERENCIA',fase.revisao,a.op);
   const previa=ok(await get(op+'/expedicao'),200);
   expect(previa.modalidade).toBe('RETIRADA');
+  expect(previa.atendimento).toEqual({endereco:'Rua QA, 1',valores:{subtotalProdutos:'10',frete:'0',total:'10'}});
+  expect(ok(await get(op+'/expedicao',a.op),200).atendimento).toEqual({endereco:'Rua QA, 1',valores:null});
   expect(previa.itens[0].semLote).toBe(2);
   fase=ok(await post(op+'/carregamento',{revisao:fase.revisao,linhas:[{itemId,loteId:null,quantidade:2}]},a.op));
   const retirada={revisao:fase.revisao,recebedor:'Recebedor QA',confirmacaoPresencial:true};
@@ -776,6 +778,8 @@ describe('Comercial atacado: API real e isolamento',()=>{
   fase=await agir('FINALIZAR_CONFERENCIA',fase.revisao,a.op);
   const previa=ok(await get(op+'/expedicao'),200);
   expect(previa.modalidade).toBe('ENTREGA');
+  expect(previa.atendimento).toEqual({endereco:'Rua QA, 1',valores:{subtotalProdutos:'10',frete:'5',total:'15'}});
+  expect(ok(await get(op+'/expedicao',a.op),200).atendimento).toEqual({endereco:'Rua QA, 1',valores:null});
   expect(previa.itens[0].semLote).toBe(2);
   fase=ok(await post(op+'/carregamento',{revisao:fase.revisao,linhas:[{itemId,loteId:null,quantidade:2}]},a.op));
   const retirada={revisao:fase.revisao,recebedor:'Recebedor QA',confirmacaoPresencial:true};

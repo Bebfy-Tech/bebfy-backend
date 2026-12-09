@@ -12,6 +12,15 @@ import {diaComercial} from './precos-regras';
 import {validarFase,validarLinhas,exigirCompleto} from './operacao-regras';
 import type {AcaoOperacional} from './operacao-regras';
 import {modalidadeOperacional,validarRecebedorRetirada} from './retirada-portal-regras';
+import {snapshotEntregaPortal} from './portal-b2b-entrega.service';
+function atendimentoOperacional(condicoes:Prisma.JsonValue,gestor:boolean){
+ const cond=condicoes as {entregaPortal?:unknown};
+ if(cond.entregaPortal===undefined)return null;
+ const v=snapshotEntregaPortal.safeParse(cond.entregaPortal);
+ if(!v.success)throw new ConflictException('Condições de atendimento inconsistentes.');
+ const {endereco,subtotalProdutos,frete,total}=v.data;
+ return {endereco,valores:gestor?{subtotalProdutos,frete,total}:null};
+}
 type ItemCarga={id:string;produtoId:number;produtoNome:string;embalagemNome:string;unidades:number;conferidas:number;lotesSugeridos:{loteId:number;numeroLote:string|null;dataVencimento:string|null;quantidade:number}[];semLote:number};
 const chaveConta=(id:string)=>'ATACADO:'+id;
 const assinaturaCarga=(itens:ItemCarga[])=>JSON.stringify(itens.flatMap(i=>[...i.lotesSugeridos.map(l=>JSON.stringify([i.id,i.produtoId,l.loteId,l.numeroLote,l.dataVencimento,l.quantidade])),...(i.semLote?[JSON.stringify([i.id,i.produtoId,null,null,null,i.semLote])]:[])]).sort());
@@ -47,22 +56,22 @@ export class OperacaoAtacadoService{
    const p=await this.pedidos.fichaPedido(tx,e,id);
    if(p.status!=='EXPEDIDO')return this.previaTx(tx,e,a,id);
    if(!p.depositoId||!p.carregamentoItens)throw new ConflictException('Histórico de expedição inconsistente.');
-   await this.acesso(tx,e,a,p.depositoId);
+   const gestor=await this.acesso(tx,e,a,p.depositoId);
    const deposito=await tx.deposito.findFirstOrThrow({where:{empresaId:e,id:p.depositoId},select:{id:true,nome:true,codigo:true}});
    const cond=p.condicoes as {clienteNome?:string;enderecoEntrega?:string|null;pagamento?:string};
    const conta=await this.contaPedido(tx,e,id);
-   return {id:p.id,revisao:p.revisao,modalidade:modalidadeOperacional(p.condicoes),retiradaRecebedor:p.retiradaRecebedor,deposito,clienteNome:cond.clienteNome??'',enderecoEntrega:cond.enderecoEntrega??null,pagamento:cond.pagamento??'',reservaAte:p.reservaAte,geradoEm:p.expedidoEm,natureza:'EXPEDIDO' as const,carregamentoEm:p.carregamentoEm,carregamentoPor:p.carregamentoPor,expedidoEm:p.expedidoEm,expedidoPor:p.expedidoPor,itens:p.carregamentoItens,carregamentoItens:p.carregamentoItens,conta};
+   return {id:p.id,revisao:p.revisao,modalidade:modalidadeOperacional(p.condicoes),retiradaRecebedor:p.retiradaRecebedor,atendimento:atendimentoOperacional(p.condicoes,gestor),deposito,clienteNome:cond.clienteNome??'',enderecoEntrega:cond.enderecoEntrega??null,pagamento:cond.pagamento??'',reservaAte:p.reservaAte,geradoEm:p.expedidoEm,natureza:'EXPEDIDO' as const,carregamentoEm:p.carregamentoEm,carregamentoPor:p.carregamentoPor,expedidoEm:p.expedidoEm,expedidoPor:p.expedidoPor,itens:p.carregamentoItens,carregamentoItens:p.carregamentoItens,conta};
   });
  }
  private async previaTx(tx:Prisma.TransactionClient,e:number,a:string,id:string){
    const p=await this.pedidos.fichaPedido(tx,e,id);
    if(!p.depositoId||p.status!=='RESERVADO'||p.faseOperacional!=='CONFERIDO'||!p.reservaAte||p.reservaAte<=new Date())throw new ConflictException('Pedido precisa estar conferido e com reserva válida.');
-   await this.acesso(tx,e,a,p.depositoId);
+   const gestor=await this.acesso(tx,e,a,p.depositoId);
    exigirCompleto(p.itens,'separadas');exigirCompleto(p.itens,'conferidas');
    const dep=await tx.deposito.findFirst({where:{empresaId:e,id:p.depositoId,ativo:true,permiteVenda:true},select:{id:true,nome:true,codigo:true}});
    if(!dep)throw new ConflictException('Depósito indisponível para expedição.');
    const cond=p.condicoes as {clienteNome?:string;enderecoEntrega?:string|null;pagamento?:string};
-   const base={id:p.id,revisao:p.revisao,modalidade:modalidadeOperacional(p.condicoes),retiradaRecebedor:p.retiradaRecebedor,deposito:dep,clienteNome:cond.clienteNome??'',enderecoEntrega:cond.enderecoEntrega??null,pagamento:cond.pagamento??'',reservaAte:p.reservaAte,geradoEm:new Date(),natureza:'SUGESTAO_SEM_BAIXA' as const,carregamentoEm:p.carregamentoEm,carregamentoPor:p.carregamentoPor};
+   const base={id:p.id,revisao:p.revisao,modalidade:modalidadeOperacional(p.condicoes),retiradaRecebedor:p.retiradaRecebedor,atendimento:atendimentoOperacional(p.condicoes,gestor),deposito:dep,clienteNome:cond.clienteNome??'',enderecoEntrega:cond.enderecoEntrega??null,pagamento:cond.pagamento??'',reservaAte:p.reservaAte,geradoEm:new Date(),natureza:'SUGESTAO_SEM_BAIXA' as const,carregamentoEm:p.carregamentoEm,carregamentoPor:p.carregamentoPor};
    const hoje=diaComercial().toISOString().slice(0,10);
    const itens:ItemCarga[]=[];
    for(const i of p.itens){
