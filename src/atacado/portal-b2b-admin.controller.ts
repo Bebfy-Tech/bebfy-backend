@@ -53,6 +53,12 @@ export class PortalB2BAdminController{
   const v=validar(z.object({perfilId:id,revisao}).strict(),dados);
   return this.contas.aprovar(e,req.user.id,validar(id,compradorId),v.perfilId,v.revisao);
  }
+ @Patch('compradores/:id/financeiro')
+ async configurarFinanceiro(@CurrentTenant() e:number,@Req() req:any,@Param('id') compradorId:string,@Body() dados:unknown){
+  await this.acesso.exigirEmpresa(e);
+  const v=validar(z.object({revisao,permitir:z.boolean()}).strict(),dados);
+  return this.contas.configurarFinanceiro(e,req.user.id,validar(id,compradorId),v.revisao,v.permitir);
+ }
  @Patch('compradores/:id/bloquear')
  async bloquear(@CurrentTenant() e:number,@Req() req:any,@Param('id') compradorId:string,@Body() dados:unknown){
   await this.acesso.exigirEmpresa(e);

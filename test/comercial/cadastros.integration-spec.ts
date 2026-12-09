@@ -17,6 +17,7 @@ const {PortalB2BPerfilService}=require(resolve(compiled,'..','atacado/portal-b2b
 const {PortalB2BVitrineService}=require(resolve(compiled,'..','atacado/portal-b2b-vitrine.service.js'));
 const {PortalB2BEstudioService}=require(resolve(compiled,'..','atacado/portal-b2b-estudio.service.js'));
 const {PortalB2BCarrinhoService}=require(resolve(compiled,'..','atacado/portal-b2b-carrinho.service.js'));
+const {PortalB2BFinanceiroService}=require(resolve(compiled,'..','atacado/portal-b2b-financeiro.service.js'));
 describe('Comercial atacado: API real e isolamento',()=>{
  const db=new PrismaClient();let app:INestApplication;
  const base='/atacado/comercial',senha='senha-comercial-QA-2026';
@@ -458,6 +459,37 @@ describe('Comercial atacado: API real e isolamento',()=>{
   expect(await svc.cancelarPedido(c,criado.id,{revisao:0,motivo:'Compra não necessária'})).toMatchObject({status:'CANCELADO',revisao:1});
   expect((await svc.detalhe(c,criado.id)).podeCancelar).toBe(false);
   await expect(svc.cancelarPedido(c,criado.id,{revisao:1,motivo:'Repetição QA'})).rejects.toMatchObject({status:409});
+ });
+ it('portal B2B: permissão financeira individual, crédito, títulos e retornáveis próprios',async()=>{
+  const a=await tenant(),b=await tenant(),contas=app.get(PortalB2BContasService),svc=app.get(PortalB2BFinanceiroService);
+  for(const modulo of ['TABELA_PRECO_VOLUME','PEDIDOS_ATACADO','MULTI_DEPOSITOS','CREDITO_B2B'] as const)await db.empresaModulo.create({data:{empresaId:a.e.id,modulo,ativo:true}});
+  const gestor=await db.usuario.findUniqueOrThrow({where:{funcionarioId:a.funcionario.id}});
+  const operador=await db.usuario.findUniqueOrThrow({where:{funcionarioId:a.operador.id}});
+  const tabela=await db.tabelaPrecoAtacado.create({data:{empresaId:a.e.id,nome:'Tabela financeiro QA'}});
+  const cliente=await db.cliente.create({data:{empresaId:a.e.id,nome:'Cliente financeiro QA',modalidadeCredito:'LIMITADO',limiteCredito:500,cascosEmPosse:5}});
+  const perfil=await db.perfilClienteB2B.create({data:{empresaId:a.e.id,clienteId:cliente.id,tabelaId:tabela.id,prazoDias:30}});
+  const s=await contas.solicitar(a.e.id,{nome:'Comprador QA',email:'financeiro@example.invalid'});
+  await contas.confirmarEmail(a.e.id,s.tokenEntrega,senha);
+  const conta=await contas.aprovar(a.e.id,gestor.id,s.conta.id,perfil.id,1);
+  const c={empresaId:a.e.id,compradorId:conta.id,perfilId:perfil.id};
+  const tipo=await db.tipoVasilhame.create({data:{empresaId:a.e.id,nome:'Casco QA'}});
+  await db.movimentacaoCasco.create({data:{empresaId:a.e.id,clienteId:cliente.id,tipoVasilhameId:tipo.id,quantidade:3,origem:'LEGADO'}});
+  await db.contaReceber.create({data:{empresaId:a.e.id,clienteId:cliente.id,descricao:'Descrição privada QA',valor:100,dataVencimento:new Date('2099-01-01')}});
+  const outro=await db.cliente.create({data:{empresaId:a.e.id,nome:'Outro cliente QA'}});
+  await db.contaReceber.create({data:{empresaId:a.e.id,clienteId:outro.id,descricao:'Não divulgar',valor:400,dataVencimento:new Date('2099-01-01')}});
+  await expect(svc.resumo(c)).rejects.toMatchObject({status:403});
+  await expect(svc.titulos(c)).rejects.toMatchObject({status:403});
+  await expect(svc.retornaveis(c)).rejects.toMatchObject({status:403});
+  await expect(contas.configurarFinanceiro(a.e.id,operador.id,conta.id,2,true)).rejects.toMatchObject({status:403});
+  await expect(contas.configurarFinanceiro(b.e.id,gestor.id,conta.id,2,true)).rejects.toMatchObject({status:403});
+  expect(await contas.configurarFinanceiro(a.e.id,gestor.id,conta.id,2,true)).toMatchObject({consultaFinanceira:true,revisao:3});
+  const resumo=await svc.resumo(c);expect(resumo.credito).toMatchObject({autorizado:true,limite:'500',disponivel:'400',prazoDias:30});expect(resumo.pendencias.titulos).toBe('100');
+  const titulos=await svc.titulos(c);expect(titulos.total).toBe(1);expect(titulos.itens[0]).toMatchObject({valor:'100',saldo:'100',vencido:false});expect(titulos.itens[0]).not.toHaveProperty('descricao');
+  expect(await svc.retornaveis(c)).toMatchObject({total:5,naoClassificados:2,itens:[{tipoVasilhameId:tipo.id,nome:'Casco QA',quantidade:3}]});
+  await expect(svc.resumo({...c,empresaId:b.e.id})).rejects.toMatchObject({status:401});
+  await expect(svc.financeiroPedido(c,randomUUID())).rejects.toMatchObject({status:404});
+  await contas.configurarFinanceiro(a.e.id,gestor.id,conta.id,3,false);
+  await expect(svc.resumo(c)).rejects.toMatchObject({status:403});
  });
  it('homologa orçamento, endereço, crédito, reserva concorrente, cancelamento e expiração',async()=>{
   const a=await tenant(),b=await tenant(),server=app.getHttpServer();

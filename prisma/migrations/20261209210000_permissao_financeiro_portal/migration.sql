@@ -1,0 +1,1 @@
+ALTER TABLE "CompradorPortalB2B" ADD COLUMN "consultaFinanceira" BOOLEAN NOT NULL DEFAULT FALSE;

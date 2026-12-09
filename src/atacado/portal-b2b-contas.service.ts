@@ -11,7 +11,7 @@ import {testeExpirado} from '../core/auth/teste-acesso';
 const telefoneDto=z.string().trim().regex(/^\d{10,11}$/);
 const dadosSolicitacao=z.object({nome:z.string().trim().min(2).max(120),email:z.string().trim().max(254).email().transform(v=>v.toLowerCase()),telefone:telefoneDto.optional(),tipoPessoaSolicitado:z.enum(['FISICA','JURIDICA']).optional(),nomeComercial:z.string().trim().min(2).max(160).optional()}).strict();
 const digest=(token:string)=>createHash('sha256').update(token).digest('hex');
-const publicSelect={id:true,nome:true,email:true,telefone:true,tipoPessoaSolicitado:true,nomeComercial:true,perfilId:true,situacao:true,emailConfirmadoEm:true,revisao:true,criadoEm:true} as const;
+const publicSelect={id:true,nome:true,email:true,telefone:true,tipoPessoaSolicitado:true,nomeComercial:true,consultaFinanceira:true,perfilId:true,situacao:true,emailConfirmadoEm:true,revisao:true,criadoEm:true} as const;
 type Tx=Prisma.TransactionClient;
 // Internal foundation. HTTP routes, module entitlement, email delivery, session
 // authentication and rate limiting must be integrated before public exposure.
@@ -145,13 +145,25 @@ export class PortalB2BContasService{
    return novo;
   });
  }
+ async configurarFinanceiro(empresaId:number,usuarioId:string,id:string,revisao:number,permitir:boolean){
+  if(!Number.isSafeInteger(revisao)||revisao<0||revisao>2147483646||typeof permitir!=='boolean')throw new BadRequestException('Permissão inválida.');
+  return this.comercial.serial(async tx=>{
+   const ator=await this.gestor(tx,empresaId,usuarioId);
+   const conta=await tx.compradorPortalB2B.findFirst({where:{empresaId,id},select:{situacao:true,revisao:true}});
+   if(!conta)throw new NotFoundException('Comprador não encontrado.');
+   if(conta.situacao!=='ATIVO'||conta.revisao!==revisao)throw new ConflictException('Comprador alterado ou indisponível.');
+   const novo=await tx.compradorPortalB2B.update({where:{empresaId_id:{empresaId,id}},data:{consultaFinanceira:permitir,revisao:{increment:1}},select:publicSelect});
+   await this.comercial.audit(tx,empresaId,ator,'CompradorPortalB2B',id,'PERMISSAO_FINANCEIRO_PORTAL',{permitir,revisao:novo.revisao});
+   return novo;
+  });
+ }
  async bloquear(empresaId:number,usuarioId:string,id:string,revisao:number){
   return this.comercial.serial(async tx=>{
    const ator=await this.gestor(tx,empresaId,usuarioId);
    const conta=await tx.compradorPortalB2B.findFirst({where:{empresaId,id},select:{situacao:true,revisao:true}});
    if(!conta)throw new NotFoundException('Solicitação não encontrada.');
    if(conta.revisao!==revisao||conta.situacao==='BLOQUEADO')throw new ConflictException('Solicitação alterada ou já bloqueada.');
-   const novo=await tx.compradorPortalB2B.update({where:{empresaId_id:{empresaId,id}},data:{situacao:'BLOQUEADO',confirmacaoHash:null,confirmacaoExpiraEm:null,recuperacaoHash:null,recuperacaoExpiraEm:null,revisao:{increment:1}},select:publicSelect});
+   const novo=await tx.compradorPortalB2B.update({where:{empresaId_id:{empresaId,id}},data:{situacao:'BLOQUEADO',consultaFinanceira:false,confirmacaoHash:null,confirmacaoExpiraEm:null,recuperacaoHash:null,recuperacaoExpiraEm:null,revisao:{increment:1}},select:publicSelect});
    await tx.sessaoCompradorPortal.updateMany({where:{empresaId,compradorId:id,revogadaEm:null},data:{revogadaEm:new Date()}});
    await this.comercial.audit(tx,empresaId,ator,'CompradorPortalB2B',id,'BLOQUEAR_COMPRADOR_PORTAL',{revisao:novo.revisao});
    return novo;

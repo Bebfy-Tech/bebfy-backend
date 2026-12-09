@@ -2284,6 +2284,7 @@ model CompradorPortalB2B {
  confirmacaoExpiraEm DateTime?
  recuperacaoHash String? @unique @db.VarChar(64)
  recuperacaoExpiraEm DateTime?
+ consultaFinanceira Boolean @default(false)
  situacao SituacaoCompradorPortal @default(PENDENTE)
  revisao Int @default(0)
  criadoEm DateTime @default(now())
