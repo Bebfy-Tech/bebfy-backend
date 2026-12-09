@@ -7,6 +7,8 @@ export const motivosDevolucao=['ENTREGA_FRUSTRADA','AVARIA','DIVERGENCIA','RECUS
 export const destinosDevolucao=['DISPONIVEL','AVARIA','QUARENTENA'] as const;
 const linha=z.object({itemId:id,loteId:z.number().int().positive().nullable(),quantidade:z.number().int().min(1).max(1000000000),destino:z.enum(destinosDevolucao)}).strict().superRefine((v,ctx)=>{if(!Object.prototype.hasOwnProperty.call(v,'loteId')||v.loteId===undefined)ctx.addIssue({code:z.ZodIssueCode.custom,path:['loteId'],message:'Informe o lote ou null para unidades sem lote.'});}).transform(v=>({...v,loteId:v.loteId??null}));
 export const devolucaoDto=z.object({paradaId:id,chaveOperacao:z.string().uuid(),motivo:z.enum(motivosDevolucao),observacao:z.string().trim().min(3).max(500),linhas:z.array(linha).min(1).max(500)}).strict();
+export const devolucaoRetiradaDto=devolucaoDto.omit({paradaId:true}).extend({pedidoId:id}).strict();
+export type DevolucaoRetiradaDto=z.infer<typeof devolucaoRetiradaDto>;
 export const aplicarDevolucaoDto=z.object({revisao}).strict();
 export const cancelarDevolucaoDto=z.object({revisao,motivo:z.string().trim().min(3).max(500)}).strict();
 export type LinhaDevolucao=z.infer<typeof linha>;

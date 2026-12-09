@@ -9,7 +9,8 @@ import {definirDepositoOperacao} from '../produtos/depositos/operacao-deposito';
 import {aplicarCasco} from '../produtos/vasilhames/saldos';
 import {diaComercial} from './precos-regras';
 import {conferirDevolucao,calcularDevolucaoComFrete} from './devolucao-atacado-regras';
-import type {DevolucaoDto,LinhaExpedida,LinhaConferida} from './devolucao-atacado-regras';
+import {modalidadeOperacional} from './retirada-portal-regras';
+import type {DevolucaoDto,DevolucaoRetiradaDto,LinhaExpedida,LinhaConferida} from './devolucao-atacado-regras';
 type Tx=Prisma.TransactionClient;
 const json=(v:unknown)=>JSON.parse(JSON.stringify(v)) as Prisma.InputJsonValue;
 const include={pedido:{include:{itens:true,perfil:{select:{clienteId:true}},deposito:{select:{id:true,nome:true,ativo:true}}}},carga:{select:{id:true,descricao:true,status:true,depositoId:true}}} satisfies Prisma.ParadaCargaAtacadoInclude;
@@ -36,9 +37,16 @@ export class DevolucaoAtacadoService{
   if(!p)throw new NotFoundException('Entrega concluída não encontrada.');
   if(!p.pedido.depositoId||p.pedido.depositoId!==p.carga.depositoId)throw new ConflictException('Depósito original inconsistente.');
   const gestor=await this.acesso(tx,e,a,p.pedido.depositoId);
-  return {p,gestor};
+  return {p:{...p,paradaId:p.id},gestor};
  }
- private expedidas(p:Parada):LinhaExpedida[]{
+ private async retirada(tx:Tx,e:number,a:string,id:string){
+  const pedido=await tx.pedidoAtacado.findFirst({where:{empresaId:e,id,status:'EXPEDIDO',faseOperacional:'EXPEDIDO',retiradaRecebedor:{not:null},expedidoEm:{not:null},expedidoPor:{not:null},paradasCarga:{none:{vinculada:true}}},include:{itens:true,perfil:{select:{clienteId:true}},deposito:{select:{id:true,nome:true,ativo:true}}}});
+  if(!pedido||modalidadeOperacional(pedido.condicoes)!=='RETIRADA')throw new NotFoundException('Retirada confirmada não encontrada.');
+  if(!pedido.depositoId)throw new ConflictException('Depósito original inconsistente.');
+  const gestor=await this.acesso(tx,e,a,pedido.depositoId);
+  return {p:{id:pedido.id,paradaId:null,pedidoId:pedido.id,pedido,statusEntrega:'RETIRADA',snapshotPedido:pedido.condicoes,carga:null},gestor};
+ }
+ private expedidas(p:{pedido:Parada['pedido']}):LinhaExpedida[]{
   const carga=p.pedido.carregamentoItens as unknown as ItemCarga[];
   if(!Array.isArray(carga)||carga.length!==p.pedido.itens.length)throw new ConflictException('Romaneio original indisponível.');
   const ids=new Set<string>(),linhas:LinhaExpedida[]=[];
@@ -64,24 +72,31 @@ export class DevolucaoAtacadoService{
   const [total,itens]=await this.db.$transaction([this.db.paradaCargaAtacado.count({where}),this.db.paradaCargaAtacado.findMany({where,select:{id:true,pedidoId:true,statusEntrega:true,snapshotPedido:true,carga:{select:{descricao:true}},devolucoes:{select:{id:true,status:true,valor:true,criadoEm:true}}},orderBy:[{entregaEm:'desc'},{id:'asc'}],skip:(pagina-1)*30,take:30})]);
   return {total,pagina,limite:30,itens};
  }
- async consultar(e:number,a:string,id:string){
+ async listarRetiradas(e:number,a:string,pagina:number,q:string){
+  const gestor=await this.acesso(this.db,e,a);
+  const deps=gestor?undefined:(await this.db.acessoDeposito.findMany({where:{empresaId:e,funcionarioId:a,permissoes:{hasEvery:['CONSULTAR','AJUSTAR']}},select:{depositoId:true}})).map(d=>d.depositoId);
+  const where:Prisma.PedidoAtacadoWhereInput={empresaId:e,status:'EXPEDIDO',faseOperacional:'EXPEDIDO',retiradaRecebedor:{not:null},expedidoEm:{not:null},expedidoPor:{not:null},paradasCarga:{none:{vinculada:true}},condicoes:{path:['entregaPortal','modalidade'],equals:'RETIRADA'},...(deps?{depositoId:{in:deps}}:{}),...(q?{OR:[{id:{contains:q}},{perfil:{cliente:{nome:{contains:q,mode:'insensitive'}}}}]}:{})};
+  const [total,itens]=await this.db.$transaction([this.db.pedidoAtacado.count({where}),this.db.pedidoAtacado.findMany({where,select:{id:true,condicoes:true,expedidoEm:true,devolucoes:{select:{id:true,status:true,valor:true,criadoEm:true}}},orderBy:[{expedidoEm:'desc'},{id:'asc'}],skip:(pagina-1)*30,take:30})]);
+  return {total,pagina,limite:30,itens:itens.map(p=>({id:p.id,pedidoId:p.id,statusEntrega:'RETIRADA',snapshotPedido:p.condicoes,carga:null,devolucoes:p.devolucoes}))};
+ }
+ async consultar(e:number,a:string,id:string,retirada=false){
   return this.comercial.serial(async tx=>{
-   const {p,gestor}=await this.parada(tx,e,a,id);
+   const {p,gestor}=retirada?await this.retirada(tx,e,a,id):await this.parada(tx,e,a,id);
    const expedidas=this.expedidas(p),devolucoes=await tx.devolucaoAtacado.findMany({where:{empresaId:e,pedidoId:p.pedidoId},orderBy:[{criadoEm:'desc'},{id:'asc'}]});
    const anteriores=devolucoes.filter(d=>d.status!=='CANCELADA').flatMap(d=>d.linhas as unknown as LinhaConferida[]);
    const linhas=expedidas.map(l=>({...l,disponivel:l.quantidade-anteriores.filter(i=>i.itemId===l.itemId&&i.loteId===l.loteId).reduce((s,i)=>s+i.quantidade,0)}));
    return {id:p.id,pedidoId:p.pedidoId,statusEntrega:p.statusEntrega,snapshotPedido:p.snapshotPedido,carga:p.carga,deposito:p.pedido.deposito,gestor,linhas,devolucoes};
   });
  }
- async conferir(e:number,a:string,d:DevolucaoDto){
+ async conferir(e:number,a:string,d:DevolucaoDto|DevolucaoRetiradaDto){
   return this.comercial.serial(async tx=>{
    await lockEmpresaDepositos(tx,e);
-   const {p}=await this.parada(tx,e,a,d.paradaId);
+   const {p}='pedidoId' in d?await this.retirada(tx,e,a,d.pedidoId):await this.parada(tx,e,a,d.paradaId);
    if(!p.pedido.deposito?.ativo)throw new ConflictException('Depósito original inativo. Solicite regularização.');
    const existente=await tx.devolucaoAtacado.findUnique({where:{empresaId_chaveOperacao:{empresaId:e,chaveOperacao:d.chaveOperacao}}});
    if(existente){
     const assinatura=(linhas:{itemId:string;loteId:number|null;quantidade:number;destino:string}[])=>JSON.stringify(linhas.map(i=>JSON.stringify([i.itemId,i.loteId,i.quantidade,i.destino])).sort());
-    if(existente.paradaId!==p.id||existente.motivo!==d.motivo||existente.observacao!==d.observacao||assinatura(existente.linhas as unknown as LinhaConferida[])!==assinatura(d.linhas))throw new ConflictException('Chave de operação já utilizada com dados diferentes.');
+    if(existente.paradaId!==p.paradaId||existente.pedidoId!==p.pedidoId||existente.motivo!==d.motivo||existente.observacao!==d.observacao||assinatura(existente.linhas as unknown as LinhaConferida[])!==assinatura(d.linhas))throw new ConflictException('Chave de operação já utilizada com dados diferentes.');
     return existente;
    }
    if(d.motivo==='ENTREGA_FRUSTRADA'&&p.statusEntrega!=='FRUSTRADA')throw new BadRequestException('A entrega não foi registrada como frustrada.');
@@ -92,17 +107,18 @@ export class DevolucaoAtacadoService{
    const expedidas=this.expedidas(p);
    const linhas=conferirDevolucao(expedidas,anterioresLinhas,d.linhas,diaComercial().toISOString().slice(0,10));
    const ajuste=calcularDevolucaoComFrete(expedidas,anterioresLinhas,linhas,p.pedido.condicoes,p.pedido.total),valor=ajuste.valor;
-   const devolvida=await tx.devolucaoAtacado.create({data:{empresaId:e,pedidoId:p.pedidoId,paradaId:p.id,chaveOperacao:d.chaveOperacao,motivo:d.motivo,observacao:d.observacao,linhas:json(linhas),valor,criadoPor:a}});
+   const devolvida=await tx.devolucaoAtacado.create({data:{empresaId:e,pedidoId:p.pedidoId,paradaId:p.paradaId,chaveOperacao:d.chaveOperacao,motivo:d.motivo,observacao:d.observacao,linhas:json(linhas),valor,criadoPor:a}});
    await this.comercial.audit(tx,e,a,'DevolucaoAtacado',devolvida.id,'CONFERIR_DEVOLUCAO',{pedidoId:p.pedidoId,linhas,valor,valorProdutos:ajuste.produtos,freteDevolvido:ajuste.frete});
    return devolvida;
   });
  }
- async aplicar(e:number,a:string,id:string,rev:number){
+ async aplicar(e:number,a:string,id:string,rev:number,retirada=false){
   return this.comercial.serial(async tx=>{
    await lockEmpresaDepositos(tx,e);
    const d=await tx.devolucaoAtacado.findFirst({where:{empresaId:e,id}});
    if(!d)throw new NotFoundException('Devolução não encontrada.');
-   const {p,gestor}=await this.parada(tx,e,a,d.paradaId);
+   if(retirada!==(d.paradaId===null))throw new NotFoundException('Devolução não encontrada nesta modalidade.');
+   const {p,gestor}=d.paradaId===null?await this.retirada(tx,e,a,d.pedidoId):await this.parada(tx,e,a,d.paradaId);
    if(!gestor)throw new ForbiddenException('Aprovação restrita a gestores.');
    if(d.status==='APLICADA'&&d.revisao===rev+1)return d;
    if(d.status!=='CONFERIDA'||d.revisao!==rev)throw new ConflictException('Conferência alterada ou já processada.');
@@ -175,12 +191,13 @@ export class DevolucaoAtacadoService{
    return atual;
   });
  }
- async cancelar(e:number,a:string,id:string,rev:number,motivo:string){
+ async cancelar(e:number,a:string,id:string,rev:number,motivo:string,retirada=false){
   return this.comercial.serial(async tx=>{
    await lockEmpresaDepositos(tx,e);
    const d=await tx.devolucaoAtacado.findFirst({where:{empresaId:e,id}});
    if(!d)throw new NotFoundException('Devolução não encontrada.');
-   const {gestor}=await this.parada(tx,e,a,d.paradaId);
+   if(retirada!==(d.paradaId===null))throw new NotFoundException('Devolução não encontrada nesta modalidade.');
+   const {gestor}=d.paradaId===null?await this.retirada(tx,e,a,d.pedidoId):await this.parada(tx,e,a,d.paradaId);
    if(!gestor)throw new ForbiddenException('Cancelamento restrito a gestores.');
    if(d.status!=='CONFERIDA'||d.revisao!==rev)throw new ConflictException('Conferência alterada ou já processada.');
    const atual=await tx.devolucaoAtacado.update({where:{id},data:{status:'CANCELADA',revisao:{increment:1}}});

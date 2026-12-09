@@ -2045,8 +2045,8 @@ model DevolucaoAtacado {
  empresaId Int
  pedidoId String
  pedido PedidoAtacado @relation(fields:[empresaId,pedidoId],references:[empresaId,id],onDelete:Restrict)
- paradaId String
- parada ParadaCargaAtacado @relation(fields:[empresaId,paradaId],references:[empresaId,id],onDelete:Restrict)
+ paradaId String?
+ parada ParadaCargaAtacado? @relation(fields:[empresaId,paradaId],references:[empresaId,id],onDelete:Restrict)
  chaveOperacao String
  motivo String @db.VarChar(40)
  observacao String @db.VarChar(500)
