@@ -375,6 +375,31 @@ describe('API operacional: contratos integrados e segurança por empresa', () =>
     const externo=await db.produto.create({data:{empresaId:externa.id,nome:'Produto externo'}});
     expect((await request(server).get('/produtos/'+externo.id+'/ficha-gerencial').set(headers())).status).toBe(404);
 
+    const termo='QA pagina '+randomUUID();
+    const primeiro=await db.produto.create({data:{empresaId,nome:termo+' A',estoqueAtual:1,estoqueMinimo:2}});
+    const segundo=await db.produto.create({data:{empresaId,nome:termo+' B',estoqueAtual:8,estoqueMinimo:2}});
+    const inativo=await db.produto.create({data:{empresaId,nome:termo+' C',ativo:false}});
+    await db.produto.create({data:{empresaId:externa.id,nome:termo+' externo'}});
+    const listar=(base:string,params:Record<string,string|number>)=>request(server).get(base).query({q:termo,...params}).set(headers());
+    const p1=await listar('/produtos/gestao/paginados',{pagina:1,limite:1});
+    const p2=await listar('/produtos/gestao/paginados',{pagina:2,limite:1});
+    const p3=await listar('/produtos/gestao/paginados',{pagina:3,limite:1});
+    expect([p1.status,p2.status,p3.status]).toEqual([200,200,200]);
+    expect(p1.body).toMatchObject({total:3,pagina:1,limite:1});
+    expect([p1,p2,p3].map(p=>p.body.itens[0].id)).toEqual([primeiro.id,segundo.id,inativo.id]);
+    const somenteAtivos=await listar('/produtos/paginados',{});
+    expect(somenteAtivos.status).toBe(200);
+    expect(somenteAtivos.body.itens.map((p:any)=>p.id)).toEqual([primeiro.id,segundo.id]);
+    const baixo=await listar('/produtos/gestao/paginados',{filtro:'baixo'});
+    expect(baixo.status).toBe(200);
+    expect(baixo.body.itens.map((p:any)=>p.id)).toEqual([primeiro.id]);
+    const ultima=await listar('/produtos/gestao/paginados',{pagina:99,limite:1});
+    expect(ultima.body.pagina).toBe(3);
+    for(const params of [{pagina:0},{limite:51},{filtro:'invalido'},{ordem:'invalida'}]){
+      expect((await listar('/produtos/gestao/paginados',params as Record<string,string|number>)).status).toBe(400);
+    }
+    expect(Array.isArray((await request(server).get('/produtos/gestao').set(headers())).body)).toBe(true);
+
   });
 
   it('compras avançadas: cotação comparável, revisão, aprovação idempotente, reposição, recebimento e avaliação', async () => {

@@ -113,6 +113,19 @@ export class ProdutosController {
     return this.produtosService.listarGestao(empresaId);
   }
 
+  @ApiOperation({summary:'Consultar produtos ativos com paginação'}) 
+  @Get('paginados')
+  listarPaginados(@CurrentTenant() empresaId:number,@Query('pagina',new DefaultValuePipe(1),ParseIntPipe) pagina:number,@Query('limite',new DefaultValuePipe(8),ParseIntPipe) limite:number,@Query('q') q?:string,@Query('filtro') filtro?:string,@Query('categoria') categoria?:string,@Query('ordem') ordem?:string){
+    return this.produtosService.listarPaginados(empresaId,false,{pagina,limite,q,filtro,categoria,ordem});
+  }
+
+  @ApiOperation({summary:'Consultar catálogo gerencial com paginação'})
+  @ExigirPermissao('PRODUTOS_GERENCIAR')
+  @Get('gestao/paginados')
+  listarGestaoPaginados(@CurrentTenant() empresaId:number,@Query('pagina',new DefaultValuePipe(1),ParseIntPipe) pagina:number,@Query('limite',new DefaultValuePipe(8),ParseIntPipe) limite:number,@Query('q') q?:string,@Query('filtro') filtro?:string,@Query('categoria') categoria?:string,@Query('ordem') ordem?:string){
+    return this.produtosService.listarPaginados(empresaId,true,{pagina,limite,q,filtro,categoria,ordem});
+  }
+
   @ExigirPermissao('PRODUTOS_GERENCIAR')
   @Patch(':id/situacao')
   alterarSituacao(@CurrentTenant() empresaId: number, @Param('id', ParseIntPipe) id: number, @Body('ativo', ParseBoolPipe) ativo: boolean) {

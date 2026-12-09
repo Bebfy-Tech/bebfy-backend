@@ -147,6 +147,38 @@ export class ProdutosService {
     });
   }
 
+  // UX09: bounded page, same tenant and active/management scope as the existing routes.
+  async listarPaginados(empresaId:number,gestao:boolean,op:{pagina:number;limite:number;q?:string;filtro?:string;categoria?:string;ordem?:string}){
+    const {pagina,limite,q='',filtro='todos',categoria='',ordem='nome'}=op;
+    if(!Number.isInteger(pagina)||pagina<1||pagina>100000||!Number.isInteger(limite)||limite<1||limite>50||
+       typeof q!=='string'||q.length>160||typeof categoria!=='string'||categoria.length>100||
+       !['todos','ativos','inativos','baixo','validade'].includes(filtro)||!['nome','estoque','recentes'].includes(ordem)||
+       (!gestao&&filtro==='inativos'))throw new BadRequestException('Filtros da listagem inválidos.');
+    const termo=q.trim();
+    const texto={contains:termo,mode:Prisma.QueryMode.insensitive};
+    const codigo=/^\d+$/.test(termo)?Number(termo):0;
+    const dia=new Intl.DateTimeFormat('en-CA',{timeZone:'America/Sao_Paulo',year:'numeric',month:'2-digit',day:'2-digit'}).formatToParts(new Date());
+    const part=(k:string)=>dia.find(p=>p.type===k)!.value;
+    const inicio=new Date(part('year')+'-'+part('month')+'-'+part('day')+'T00:00:00.000Z');
+    const fim=new Date(inicio.getTime()+31*86400000);
+    const base:Prisma.ProdutoWhereInput={empresaId,...(!gestao?{ativo:true}:{})};
+    const baixo:Prisma.ProdutoWhereInput={ativo:true,estoqueAtual:{lte:this.prisma.produto.fields.estoqueMinimo}};
+    const validade:Prisma.ProdutoWhereInput={ativo:true,lotes:{some:{empresaId,quantidade:{gt:0},dataVencimento:{gte:inicio,lt:fim}}}};
+    const filtroWhere:Prisma.ProdutoWhereInput=filtro==='ativos'?{ativo:true}:filtro==='inativos'?{ativo:false}:filtro==='baixo'?baixo:filtro==='validade'?validade:{};
+    const where:Prisma.ProdutoWhereInput={AND:[base,filtroWhere,...(categoria?[{categoriaId:categoria,categoria:{empresaId}}]:[]),...(termo?[{OR:[{nome:texto},{codigoBarras:texto},{marca:texto},{fabricante:texto},{grupo:texto},{subgrupo:texto},{ncm:texto},{cest:texto},...(Number.isSafeInteger(codigo)&&codigo>0&&codigo<=2147483647?[{id:codigo}]:[])]}]:[])]};
+    const orderBy:Prisma.ProdutoOrderByWithRelationInput[]=ordem==='estoque'?[{estoqueAtual:'asc'},{id:'asc'}]:ordem==='recentes'?[{criadoEm:'desc'},{id:'desc'}]:[{nome:'asc'},{id:'asc'}];
+    return this.prisma.$transaction(async tx=>{
+      const [total,totalProdutos,ativos,estoqueBaixo,proximosVencimento]=await Promise.all([
+        tx.produto.count({where}),tx.produto.count({where:base}),tx.produto.count({where:{AND:[base,{ativo:true}]}}),
+        tx.produto.count({where:{AND:[base,baixo]}}),tx.produto.count({where:{AND:[base,validade]}})
+      ]);
+      const atual=Math.min(pagina,Math.max(1,Math.ceil(total/limite)));
+      const itens=await tx.produto.findMany({where,skip:(atual-1)*limite,take:limite,orderBy,
+        include:{categoria:true,lotes:{where:{empresaId}},...(gestao?{foto:{select:{produtoId:true}}}:{})}});
+      return {itens,total,pagina:atual,limite,resumo:{total:totalProdutos,ativos,estoqueBaixo,proximosVencimento}};
+    },{isolationLevel:Prisma.TransactionIsolationLevel.RepeatableRead});
+  }
+
   async alterarSituacao(id: number, empresaId: number, ativo: boolean) {
     const resultado = await this.prisma.produto.updateMany({
       where: { id, empresaId }, data: { ativo },
