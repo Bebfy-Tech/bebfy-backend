@@ -1,4 +1,4 @@
-import {BadRequestException,Body,Controller,Get,Header,HttpCode,Param,Post,Query,Req,StreamableFile,UseGuards} from '@nestjs/common';
+import {BadRequestException,Body,Controller,Get,Header,HttpCode,Param,Patch,Post,Query,Req,StreamableFile,UseGuards} from '@nestjs/common';
 import {Throttle} from '@nestjs/throttler';
 import {z} from 'zod';
 import {PortalB2BAcessoService} from './portal-b2b-acesso.service';
@@ -74,5 +74,29 @@ export class PortalB2BLojaController{
  @UseGuards(PortalB2BCompradorGuard)
  @Header('Cache-Control','private, no-store')
  resumo(@Req() req:ReqPortal){return this.financeiro.resumo(req.compradorPortal);}
- // Mutations to cart/orders/profile remain internal until transactional session and module checks.
+ // HTTP writes explicitly carry the guard-validated token into the business transaction.
+ private token(req:ReqPortal){return req.headers.authorization?.slice(7)??'';}
+ @Patch('carrinho')
+ @UseGuards(PortalB2BCompradorGuard)
+ @Header('Cache-Control','private, no-store')
+ salvarCarrinho(@Req() req:ReqPortal,@Body() body:unknown){return this.carrinho.salvar(req.compradorPortal,body,this.token(req));}
+ @Post('carrinho/revisar')
+ @HttpCode(200)
+ @UseGuards(PortalB2BCompradorGuard)
+ @Header('Cache-Control','private, no-store')
+ revisarPedido(@Req() req:ReqPortal,@Body() body:unknown){return this.carrinho.revisarPedido(req.compradorPortal,body,this.token(req));}
+ @Post('carrinho/enviar')
+ @HttpCode(200)
+ @UseGuards(PortalB2BCompradorGuard)
+ @Header('Cache-Control','private, no-store')
+ enviarPedido(@Req() req:ReqPortal,@Body() body:unknown){return this.carrinho.enviarPedido(req.compradorPortal,body,this.token(req));}
+ @Patch('pedidos/:id/cancelar')
+ @UseGuards(PortalB2BCompradorGuard)
+ @Header('Cache-Control','private, no-store')
+ cancelar(@Req() req:ReqPortal,@Param('id') pedidoId:string,@Body() body:unknown){return this.carrinho.cancelarPedido(req.compradorPortal,validar(id,pedidoId),body,this.token(req));}
+ @Get('pedidos/:id/recompra')
+ @UseGuards(PortalB2BCompradorGuard)
+ @Header('Cache-Control','private, no-store')
+ recompra(@Req() req:ReqPortal,@Param('id') pedidoId:string){return this.carrinho.revisarRecompra(req.compradorPortal,validar(id,pedidoId));}
+ // Profile mutations remain internal until the same transactional checks are applied.
 }

@@ -7,6 +7,7 @@ import {diaComercial,exigirVigencia} from './precos-regras';
 import {createHash} from 'node:crypto';
 import {PedidosService} from './pedidos.service';
 import {testeExpirado} from '../core/auth/teste-acesso';
+import {exigirSessaoPortalTx} from './portal-b2b-sessao-tx';
 
 type Tx=Prisma.TransactionClient;
 // Server-owned context only. No controller or module release in this change.
@@ -88,15 +89,16 @@ export class PortalB2BCarrinhoService{
   const confirmacao=hash({c,d,validadeAte,dados:{...dados,total:dados.total.toString()}});
   return {dados,resposta:{revisao:d.revisao,confirmacao,itens:cotacao.itens,total:dados.total.toString(),endereco,pagamento:d.pagamento,observacao:d.observacao,validadeAte,aviso:'Solicitação sujeita à aprovação, estoque, entrega e condições comerciais. Nenhuma cobrança ou reserva automática.'}};
  }
- async revisarPedido(c:Contexto,body:unknown){
+ async revisarPedido(c:Contexto,body:unknown,tokenHttp?:string){
   const v=finalizarDto.safeParse(body);if(!v.success)throw new BadRequestException('Dados da finalização inválidos.');
-  return this.db.$transaction(async tx=>(await this.prepararFinalizacao(tx,c,normalizarFinalizacao(v.data))).resposta,{isolationLevel:Prisma.TransactionIsolationLevel.RepeatableRead,timeout:20000});
+  return this.db.$transaction(async tx=>{if(tokenHttp!==undefined)await exigirSessaoPortalTx(tx,c,tokenHttp);return (await this.prepararFinalizacao(tx,c,normalizarFinalizacao(v.data))).resposta;},{isolationLevel:Prisma.TransactionIsolationLevel.RepeatableRead,timeout:20000});
  }
- async enviarPedido(c:Contexto,body:unknown){
+ async enviarPedido(c:Contexto,body:unknown,tokenHttp?:string){
   const v=enviarDto.safeParse(body);if(!v.success)throw new BadRequestException('Confirmação inválida.');
   const d=normalizarFinalizacao(v.data),chave=v.data.chave!,confirmacao=v.data.confirmacao!;
   const hashRequisicao=hash({d,confirmacao});
   return this.comercial.serial(async tx=>{
+   if(tokenHttp!==undefined)await exigirSessaoPortalTx(tx,c,tokenHttp);
    await this.perfil(tx,c);
    const where={empresaId_compradorId_chave:{empresaId:c.empresaId,compradorId:c.compradorId,chave}};
    const existente=await tx.solicitacaoPedidoPortal.findUnique({where,include:{pedido:{select:{id:true,perfilId:true,status:true,total:true,criadoEm:true}}}});
@@ -146,9 +148,10 @@ export class PortalB2BCarrinhoService{
    return {...p,total:p.total.toString(),...cond.data,observacao:orcamento.observacao,validadeAte:orcamento.validadeAte,itens:linhas,podeCancelar:p.status==='RASCUNHO'&&p.faseOperacional==='AGUARDANDO'};
   },{isolationLevel:Prisma.TransactionIsolationLevel.RepeatableRead});
  }
- async cancelarPedido(c:Contexto,id:string,body:unknown){
+ async cancelarPedido(c:Contexto,id:string,body:unknown,tokenHttp?:string){
   const v=cancelarDto.safeParse(body);if(!v.success)throw new BadRequestException('Cancelamento inválido.');
   return this.comercial.serial(async tx=>{
+   if(tokenHttp!==undefined)await exigirSessaoPortalTx(tx,c,tokenHttp);
    await this.conta(tx,c);
    const p=await this.pedidoProprio(tx,c,id);
    if(p.status!=='RASCUNHO'||p.faseOperacional!=='AGUARDANDO'||p.revisao!==v.data.revisao)throw new ConflictException('Pedido já processado ou alterado. Entre em contato com a distribuidora.');
@@ -179,10 +182,11 @@ export class PortalB2BCarrinhoService{
    return {revisao:row?.revisao??0,atualizadoEm:row?.atualizadoEm??null,...await this.cotar(tx,c,perfil,validarItens(row?.itens??[]))};
   },{isolationLevel:Prisma.TransactionIsolationLevel.RepeatableRead});
  }
- async salvar(c:Contexto,dados:unknown){
+ async salvar(c:Contexto,dados:unknown,tokenHttp?:string){
   const v=salvarDto.safeParse(dados);if(!v.success)throw new BadRequestException('Carrinho inválido.');
   const linhas=validarItens(v.data.itens);
   return this.comercial.serial(async tx=>{
+   if(tokenHttp!==undefined)await exigirSessaoPortalTx(tx,c,tokenHttp);
    const perfil=await this.perfil(tx,c);
    const where={empresaId_compradorId:{empresaId:c.empresaId,compradorId:c.compradorId}};
    const anterior=await tx.carrinhoCompradorPortal.findUnique({where});

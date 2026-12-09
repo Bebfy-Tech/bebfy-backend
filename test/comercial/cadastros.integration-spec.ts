@@ -168,6 +168,10 @@ describe('Comercial atacado: API real e isolamento',()=>{
   const loja='/atacado/portal-b2b/loja';
   expect((await request(app.getHttpServer()).post(loja+'/login').set('x-tenant',a.e.slug).send({email:'indisponivel@example.invalid',senha:'senha-invalida-qa'})).status).toBe(403);
   expect((await request(app.getHttpServer()).get(loja+'/catalogo').set(a.h)).status).toBe(401);
+  const portalHeaders={'x-tenant':a.e.slug,Authorization:'Bearer '+'A'.repeat(43)};
+  expect((await request(app.getHttpServer()).patch(loja+'/carrinho').set(a.h).send({revisao:0,itens:[]})).status).toBe(401);
+  expect((await request(app.getHttpServer()).patch(loja+'/carrinho').set(portalHeaders).send({revisao:0,itens:[]})).status).toBe(403);
+  for(const rota of ['revisar','enviar'])expect((await request(app.getHttpServer()).post(loja+'/carrinho/'+rota).set(portalHeaders).send({})).status).toBe(403);
   for(const rota of ['visual','catalogo','categorias','catalogo/1/foto','conta','enderecos','carrinho','pedidos','financeiro']){
    expect((await request(app.getHttpServer()).get(loja+'/'+rota).set('x-tenant',a.e.slug).set('Authorization','Bearer '+'A'.repeat(43))).status).toBe(403);
   }
@@ -377,6 +381,13 @@ describe('Comercial atacado: API real e isolamento',()=>{
   await db.faixaPrecoAtacado.createMany({data:[{empresaId:a.e.id,tabelaId:tabela.id,produtoId:p.id,minimoUnidades:1,precoUnitario:5},{empresaId:a.e.id,tabelaId:tabela.id,produtoId:p.id,minimoUnidades:6,precoUnitario:4}]});
   expect((await svc.consultar(c)).revisao).toBe(0);
   const linha={produtoId:p.id,embalagemId:caixa.id,quantidade:1};
+  const sessao=await contas.autenticar(a.e.id,'cart1@example.invalid',senha);
+  await expect(svc.salvar(c,{revisao:0,itens:[linha]},'A'.repeat(43))).rejects.toMatchObject({status:401});
+  await expect(svc.salvar(vizinho,{revisao:0,itens:[linha]},sessao.token)).rejects.toMatchObject({status:401});
+  await expect(svc.salvar(c,{revisao:0,itens:[linha]},sessao.token)).rejects.toMatchObject({status:403});
+  await contas.sair(a.e.id,sessao.token);
+  await expect(svc.salvar(c,{revisao:0,itens:[linha]},sessao.token)).rejects.toMatchObject({status:401});
+  expect((await svc.consultar(c)).revisao).toBe(0);
   await expect(svc.salvar(c,{revisao:0,itens:[{...linha,precoUnitario:1}]})).rejects.toMatchObject({status:400});
   await expect(svc.salvar(c,{revisao:0,itens:[linha,linha]})).rejects.toMatchObject({status:400});
   await expect(svc.salvar(c,{revisao:0,itens:[{produtoId:outro.id,embalagemId:null,quantidade:1}]})).rejects.toMatchObject({status:400});
