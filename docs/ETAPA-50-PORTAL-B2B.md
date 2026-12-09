@@ -139,3 +139,6 @@ Catálogo consulta campanhas vigentes em lote por empresa/tabela/página e calcu
 
 ### 50.8c — filtro global de ofertas
 Filtro opcional somenteOfertas=true no catálogo, aplicado no PostgreSQL antes de paginar. Exige campanha vigente única, desconto efetivo e política comercial atendida em ao menos uma faixa, respeitando tenant, tabela, pesquisa e categoria. Estoque continua indicativo; custos não são enviados. Teste de paginação e oferta bloqueada acrescentado. CI pendente.
+
+### 50.8d.1 — composição administrativa de combos
+Combos de 2 a 20 produtos distintos, quantidades em unidades de estoque, desconto percentual uniforme, tabela comercial e vigência. Relações compostas impedem referências entre empresas; revisão e auditoria; validação de margem por componente no cadastro. Configuração administrativa somente: ainda não publica nem aplica combos ao carrinho, não reserva estoque. Próxima rodada: escolha explícita do combo, não acumulação, snapshot e revalidação, devoluções e testes. Gate preservado.

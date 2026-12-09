@@ -1,3 +1,4 @@
+import {PortalB2BCombosService} from './portal-b2b-combos.service';
 import {PortalB2BPromocoesService} from './portal-b2b-promocoes.service';
 import {BadRequestException,Body,Controller,Get,Param,Patch,Query,Req,UseGuards} from '@nestjs/common';
 import {z} from 'zod';
@@ -19,7 +20,13 @@ function validar<T>(schema:z.ZodType<T>,dados:unknown):T{
 @UseGuards(JwtAuthGuard,TenantGuard,ModuloAtivoGuard)
 @ExigirModulo('PORTAL_B2B')
 export class PortalB2BAdminController{
- constructor(private readonly contas:PortalB2BContasService,private readonly acesso:PortalB2BAcessoService,private readonly vitrine:PortalB2BVitrineService,private readonly estudio:PortalB2BEstudioService,private readonly entrega:PortalB2BEntregaService,private readonly promocoes:PortalB2BPromocoesService){}
+ constructor(private readonly contas:PortalB2BContasService,private readonly acesso:PortalB2BAcessoService,private readonly vitrine:PortalB2BVitrineService,private readonly estudio:PortalB2BEstudioService,private readonly entrega:PortalB2BEntregaService,private readonly promocoes:PortalB2BPromocoesService,private readonly combos:PortalB2BCombosService){}
+ @Get('combos')
+ async listarCombos(@CurrentTenant() e:number,@Req() req:any,@Query('pagina') pagina?:string){await this.acesso.exigirEmpresa(e);return this.combos.listar(e,req.user.id,validar(z.coerce.number().int().min(1).max(100000),pagina??1));}
+ @Patch('combos')
+ async criarCombo(@CurrentTenant() e:number,@Req() req:any,@Body() body:unknown){await this.acesso.exigirEmpresa(e);return this.combos.salvar(e,req.user.id,body);}
+ @Patch('combos/:id')
+ async alterarCombo(@CurrentTenant() e:number,@Req() req:any,@Param('id') comboId:string,@Body() body:unknown){await this.acesso.exigirEmpresa(e);return this.combos.salvar(e,req.user.id,body,validar(id,comboId));}
  @Get('promocoes')
  async listarPromocoes(@CurrentTenant() e:number,@Req() req:any,@Query('pagina') pagina?:string){await this.acesso.exigirEmpresa(e);return this.promocoes.listar(e,req.user.id,validar(z.coerce.number().int().min(1).max(100000),pagina??1));}
  @Patch('promocoes')

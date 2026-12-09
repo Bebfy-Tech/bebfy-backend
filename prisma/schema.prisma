@@ -523,6 +523,7 @@ model Produto {
   saldosDeposito SaldoDeposito[]
   itensTransferencia ItemTransferenciaDeposito[]
   promocoesPortal PromocaoPortalB2B[]
+  itensComboPortal ItemComboPortalB2B[]
   portalPublicado Boolean @default(false)
   portalNcmRevisado String? @db.VarChar(8)
   portalDescricao String? @db.VarChar(1000)
@@ -1749,6 +1750,7 @@ model TabelaPrecoAtacado {
  faixas FaixaPrecoAtacado[]
  clientes PerfilClienteB2B[]
  promocoesPortal PromocaoPortalB2B[]
+ combosPortal ComboPortalB2B[]
  @@unique([empresaId,id])
  @@unique([empresaId,nome])
  @@index([empresaId,ativo])
@@ -2403,4 +2405,32 @@ model PromocaoPortalB2B {
  atualizadoEm DateTime @updatedAt
  @@index([empresaId,tabelaId,produtoId,ativo,inicio,fim],map:"PromocaoPortalB2B_vigencia_idx")
  @@index([empresaId,criadoEm,id],map:"PromocaoPortalB2B_lista_idx")
+}
+
+model ComboPortalB2B {
+ id String @id @default(uuid())
+ empresaId Int
+ tabelaId String
+ tabela TabelaPrecoAtacado @relation(fields:[empresaId,tabelaId],references:[empresaId,id],onDelete:Restrict,map:"ComboPortalB2B_tabela_fk")
+ nome String @db.VarChar(120)
+ inicio DateTime @db.Date
+ fim DateTime @db.Date
+ descontoBps Int
+ ativo Boolean @default(false)
+ revisao Int @default(0)
+ criadoEm DateTime @default(now())
+ atualizadoEm DateTime @updatedAt
+ itens ItemComboPortalB2B[]
+ @@unique([empresaId,id],map:"ComboPortalB2B_empresa_id_key")
+ @@index([empresaId,tabelaId,ativo,inicio,fim],map:"ComboPortalB2B_vigencia_idx")
+}
+model ItemComboPortalB2B {
+ empresaId Int
+ comboId String
+ produtoId Int
+ unidades Int
+ combo ComboPortalB2B @relation(fields:[empresaId,comboId],references:[empresaId,id],onDelete:Cascade,map:"ItemComboPortalB2B_combo_fk")
+ produto Produto @relation(fields:[empresaId,produtoId],references:[empresaId,id],onDelete:Restrict,map:"ItemComboPortalB2B_produto_fk")
+ @@id([empresaId,comboId,produtoId])
+ @@index([empresaId,produtoId],map:"ItemComboPortalB2B_produto_idx")
 }
