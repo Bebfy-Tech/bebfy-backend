@@ -116,6 +116,12 @@ describe('Comercial atacado: API real e isolamento',()=>{
   const a=await tenant(),b=await tenant(),svc=app.get(PortalB2BContasService);
   const gestor=await db.usuario.findUniqueOrThrow({where:{funcionarioId:a.funcionario.id}});
   const operador=await db.usuario.findUniqueOrThrow({where:{funcionarioId:a.operador.id}});
+  const admin='/atacado/portal-b2b/admin/compradores';
+  expect((await request(app.getHttpServer()).get(admin).set('x-tenant',a.e.slug)).status).toBe(401);
+  expect((await request(app.getHttpServer()).get(admin).set(a.h)).status).toBe(403);
+  await db.empresaModulo.create({data:{empresaId:a.e.id,modulo:'PORTAL_B2B',ativo:true}});
+  expect((await request(app.getHttpServer()).get(admin).set(a.h)).status).toBe(403);
+  expect((await request(app.getHttpServer()).get(admin).set(a.op)).status).toBe(403);
   const cliente=await db.cliente.create({data:{empresaId:a.e.id,nome:'Comprador QA'}});
   const tabela=await db.tabelaPrecoAtacado.create({data:{empresaId:a.e.id,nome:'Tabela QA Portal'}});
   const perfil=await db.perfilClienteB2B.create({data:{empresaId:a.e.id,clienteId:cliente.id,tabelaId:tabela.id}});
