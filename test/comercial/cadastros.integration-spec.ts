@@ -654,17 +654,31 @@ describe('Comercial atacado: API real e isolamento',()=>{
   await contas.confirmarEmail(a.e.id,solicitacao.tokenEntrega,senha);
   const comprador=await contas.aprovar(a.e.id,gestor.id,solicitacao.conta.id,perfil.id,1);
   const ctx={empresaId:a.e.id,compradorId:comprador.id,perfilId:perfil.id};
+  // Only this integration test temporarily adds the portal to the compiled test
+  // catalogue. No runtime flag, guard override or production module change.
+  const catalogo=require(resolve(compiled,'..','common/modulos/plano-modulos.js')).MODULOS_IMPLEMENTADOS as string[];
+  const comPortal=async<T>(fn:()=>Promise<T>):Promise<T>=>{
+   expect(process.env.NODE_ENV).toBe('test');
+   expect(catalogo).not.toContain('PORTAL_B2B');
+   catalogo.push('PORTAL_B2B');
+   try{return await fn()}finally{catalogo.splice(catalogo.indexOf('PORTAL_B2B'),1)}
+  };
+  const loja='/atacado/portal-b2b/loja';
+  await db.empresaModulo.create({data:{empresaId:a.e.id,modulo:'PORTAL_B2B',ativo:true}});
+  const sessao=await comPortal(async()=>ok(await post(loja+'/login',{email:'retirada@example.invalid',senha},{'x-tenant':a.e.slug,Authorization:''}),200));
+  const hComprador={'x-tenant':a.e.slug,Authorization:'Bearer '+sessao.token};
+  const patchPortal=(path:string,body:unknown,h=hComprador)=>request(server).patch(loja+path).set(h).send(body);
   const padrao=(await entrega.consultar(a.e.id,gestor.id)).configuracao;
   await entrega.salvar(a.e.id,gestor.id,{revisao:0,configuracao:{...padrao,depositoRetiradaId:depositoId,retiradaAtiva:true,agendamentoRetiradaAtivo:true,preparacaoRetiradaMinutos:45,enderecoRetirada:'Rua QA, 1',horariosRetirada:[{dia:1,inicio:'08:00',fim:'18:00'}]}});
-  await carrinho.salvar(ctx,{revisao:0,itens:[{produtoId:produto.id,embalagemId:null,quantidade:2}]});
+  await comPortal(async()=>ok(await patchPortal('/carrinho',{revisao:0,itens:[{produtoId:produto.id,embalagemId:null,quantidade:2}]}),200));
   const dadosPedido={revisao:1,enderecoId:null,pagamento:'PRAZO',observacao:null,modalidade:'RETIRADA'};
   await expect(carrinho.revisarPedido(ctx,{...dadosPedido,horarioRetiradaSolicitado:'2020-01-01T08:00'})).rejects.toMatchObject({status:400});
   const horarioRetiradaSolicitado=horariosSolicitaveis({retiradaAtiva:true,agendamentoRetiradaAtivo:true,preparacaoRetiradaMinutos:45,horariosRetirada:[{dia:1,inicio:'08:00',fim:'18:00'}]})[0];
   expect(horarioRetiradaSolicitado).toBeTruthy();
   const pedidoAgendado={...dadosPedido,horarioRetiradaSolicitado};
-  const cotacao=await carrinho.revisarPedido(ctx,pedidoAgendado);
+  const cotacao=await comPortal(async()=>ok(await post(loja+'/carrinho/revisar',pedidoAgendado,hComprador),200));
   expect(cotacao.entregaPortal).toMatchObject({modalidade:'RETIRADA',frete:'0',total:'10',preparacaoRetiradaMinutos:45,horarioRetiradaSolicitado});
-  const criado=await carrinho.enviarPedido(ctx,{...pedidoAgendado,chave:randomUUID(),confirmacao:cotacao.confirmacao});
+  const criado=await comPortal(async()=>ok(await post(loja+'/carrinho/enviar',{...pedidoAgendado,chave:randomUUID(),confirmacao:cotacao.confirmacao},hComprador),200));
   expect((await carrinho.detalhe(ctx,criado.id)).acompanhamentoRetirada?.situacao).toBe('AGUARDANDO_CONFIRMACAO');
   expect((await carrinho.detalhe(ctx,criado.id)).entregaPortal?.preparacaoRetiradaMinutos).toBe(45);
   expect((await carrinho.detalhe(ctx,criado.id)).entregaPortal?.horarioRetiradaSolicitado).toBe(horarioRetiradaSolicitado);
@@ -722,6 +736,34 @@ describe('Comercial atacado: API real e isolamento',()=>{
   fase=ok(await post(op+'/carregamento',{revisao:fase.revisao,linhas:[{itemId,loteId:null,quantidade:2}]},a.op));
   expect(ok(await get(fila+'&fase=PRONTO'),200)).toMatchObject({total:1,contagens:{PRONTO:1,CONFERIDO:0}});
   const codigoAnterior=(await carrinho.detalhe(ctx,id)).codigoRetirada;
+  const outro=await contas.solicitar(a.e.id,{nome:'Outro comprador QA',email:'outra-retirada@example.invalid'});
+  await contas.confirmarEmail(a.e.id,outro.tokenEntrega,senha);
+  await contas.aprovar(a.e.id,gestor.id,outro.conta.id,perfil.id,1);
+  await comPortal(async()=>{
+   const outroLogin=ok(await post(loja+'/login',{email:'outra-retirada@example.invalid',senha},{'x-tenant':a.e.slug,Authorization:''}),200);
+   const outroH={'x-tenant':a.e.slug,Authorization:'Bearer '+outroLogin.token};
+   const detalhes=await get(loja+'/pedidos/'+id,hComprador);
+   expect(ok(detalhes,200).codigoRetirada).toBe(codigoAnterior);
+   expect(detalhes.headers['cache-control']).toContain('no-store');
+   expect(ok(await get(loja+'/pedidos',outroH),200).total).toBe(0);
+   expect(ok(await get(loja+'/notificacoes',outroH),200).total).toBe(0);
+   expect((await get(loja+'/pedidos/'+id,outroH)).status).toBe(404);
+   expect((await patchPortal('/pedidos/'+id+'/terceiro-retirada',{revisao:fase.revisao,nome:'Outro comprador'},outroH)).status).toBe(404);
+   expect((await patchPortal('/notificacoes/'+avisoId+'/lida',{},outroH)).status).toBe(404);
+   expect((await get(loja+'/pedidos/'+id,a.h)).status).toBe(401);
+   expect((await get(loja+'/pedidos/'+id,{'x-tenant':b.e.slug,Authorization:hComprador.Authorization})).status).toBe(403);
+   const lista=ok(await get(loja+'/notificacoes',hComprador),200);
+   expect(lista.itens.some((n:any)=>n.tipo==='PRONTO_RETIRADA')).toBe(true);
+   expect(JSON.stringify(lista)).not.toContain(codigoAnterior);
+   const naoLida=lista.itens.find((n:any)=>!n.lidaEm);
+   expect(naoLida).toBeTruthy();
+   expect(ok(await patchPortal('/notificacoes/'+naoLida.id+'/lida',{}),200).lidaEm).toBeTruthy();
+   // Restore unread fixture for the existing final count assertions.
+   await db.notificacaoPedidoPortal.update({where:{id:naoLida.id},data:{lidaEm:null}});
+   await post(loja+'/logout',{},outroH).then(r=>expect(r.status).toBe(200));
+   expect((await get(loja+'/notificacoes',outroH)).status).toBe(401);
+  });
+  expect((await get(loja+'/pedidos/'+id,hComprador)).status).toBe(403);
   expect(codigoAnterior).toMatch(/^[A-F0-9]{12}$/);
   await expect(carrinho.autorizarTerceiro({...ctx,empresaId:b.e.id},id,{revisao:fase.revisao,nome:'Terceiro QA'})).rejects.toMatchObject({status:401});
   await expect(carrinho.autorizarTerceiro(ctx,id,{revisao:fase.revisao,nome:' '})).rejects.toMatchObject({status:400});
