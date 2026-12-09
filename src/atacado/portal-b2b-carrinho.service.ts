@@ -11,6 +11,7 @@ import {exigirSessaoPortalTx} from './portal-b2b-sessao-tx';
 import {modalidadePortal,snapshotEntregaPortal} from './portal-b2b-entrega.service';
 
 import {horarioSolicitadoDto} from './agenda-retirada-regras';
+import {codigoRetirada} from './codigo-retirada-regras';
 type Tx=Prisma.TransactionClient;
 // Server-owned context only. No controller or module release in this change.
 type Contexto=Readonly<{empresaId:number;compradorId:string;perfilId:string}>;
@@ -166,7 +167,7 @@ export class PortalB2BCarrinhoService{
     const s=snap.data;
     return {produtoId:i.produtoId,nome:s.produtoNome,embalagemId:s.embalagemId??null,embalagemNome:s.embalagemNome,quantidade:s.quantidade,unidades:i.unidades,precoUnitario:s.precoUnitario,total:i.total.toString()};
    });
-   return {...p,total:p.total.toString(),...cond.data,acompanhamentoRetirada:acompanhamentoRetirada({...p,condicoes,retiradaRecebedor,carregamentoEm,reservaAte},new Date()),retiradaConfirmada:!!retiradaRecebedor&&p.status==='EXPEDIDO',observacao:orcamento.observacao,validadeAte:orcamento.validadeAte,itens:linhas,podeCancelar:p.status==='RASCUNHO'&&p.faseOperacional==='AGUARDANDO'};
+   return {...p,total:p.total.toString(),...cond.data,codigoRetirada:cond.data.entregaPortal?.modalidade==='RETIRADA'?codigoRetirada(c.empresaId,{...p,carregamentoEm,reservaAte}):null,acompanhamentoRetirada:acompanhamentoRetirada({...p,condicoes,retiradaRecebedor,carregamentoEm,reservaAte},new Date()),retiradaConfirmada:!!retiradaRecebedor&&p.status==='EXPEDIDO',observacao:orcamento.observacao,validadeAte:orcamento.validadeAte,itens:linhas,podeCancelar:p.status==='RASCUNHO'&&p.faseOperacional==='AGUARDANDO'};
   },{isolationLevel:Prisma.TransactionIsolationLevel.RepeatableRead});
  }
  async cancelarPedido(c:Contexto,id:string,body:unknown,tokenHttp?:string){

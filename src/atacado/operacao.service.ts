@@ -12,6 +12,7 @@ import {diaComercial} from './precos-regras';
 import {validarFase,validarLinhas,exigirCompleto} from './operacao-regras';
 import type {AcaoOperacional} from './operacao-regras';
 import {modalidadeOperacional,validarRecebedorRetirada} from './retirada-portal-regras';
+import {exigirCodigoRetirada} from './codigo-retirada-regras';
 import {snapshotEntregaPortal} from './portal-b2b-entrega.service';
 function atendimentoOperacional(condicoes:Prisma.JsonValue,gestor:boolean){
  const cond=condicoes as {entregaPortal?:unknown};
@@ -130,13 +131,14 @@ export class OperacaoAtacadoService{
    return conta;
   });
  }
- async expedir(e:number,a:string,id:string,rev:number,recebedorRetirada?:string){
+ async expedir(e:number,a:string,id:string,rev:number,recebedorRetirada?:string,codigo?:string){
   return this.comercial.serial(async tx=>{
    await lockEmpresaDepositos(tx,e);
    const p=await this.pedidos.fichaPedido(tx,e,id);
    if(!p.depositoId||!(await this.acesso(tx,e,a,p.depositoId)))throw new ForbiddenException('Somente gestores podem autorizar a saída.');
    if(p.status!=='RESERVADO'||p.faseOperacional!=='CONFERIDO'||p.revisao!==rev||!p.carregamentoEm||!p.carregamentoItens)throw new ConflictException('Carregamento não confirmado, alterado ou já expedido.');
    const retiradaRecebedor=validarRecebedorRetirada(p.condicoes,recebedorRetirada);
+   if(retiradaRecebedor)exigirCodigoRetirada(e,p,codigo);
    if(retiradaRecebedor&&await tx.paradaCargaAtacado.count({where:{empresaId:e,pedidoId:id,vinculada:true}}))throw new ConflictException('Pedido vinculado a uma carga. Regularize antes da retirada.');
    // Serialize against other stock operations, using the existing warehouse and product lock order.
    const dep=p.depositoId;
