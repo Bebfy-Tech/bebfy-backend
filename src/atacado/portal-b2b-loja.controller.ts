@@ -3,6 +3,7 @@ import {Throttle} from '@nestjs/throttler';
 import {z} from 'zod';
 import {PortalB2BAcessoService} from './portal-b2b-acesso.service';
 import {PortalB2BContasService} from './portal-b2b-contas.service';
+import {PortalB2BEmailService} from './portal-b2b-email.service';
 import {PortalB2BCompradorGuard} from './portal-b2b-comprador.guard';
 import {PortalB2BLeituraService} from './portal-b2b-leitura.service';
 import {PortalB2BEstudioService} from './portal-b2b-estudio.service';
@@ -16,8 +17,46 @@ const lim=z.coerce.number().int().min(1).max(50);
 type ReqPortal={empresa?:{id:number};headers:{authorization?:string};compradorPortal:Readonly<{empresaId:number;compradorId:string;perfilId:string}>};
 @Controller('atacado/portal-b2b/loja')
 export class PortalB2BLojaController{
- constructor(private readonly acesso:PortalB2BAcessoService,private readonly contas:PortalB2BContasService,private readonly leitura:PortalB2BLeituraService,private readonly estudio:PortalB2BEstudioService,private readonly perfil:PortalB2BPerfilService,private readonly carrinho:PortalB2BCarrinhoService,private readonly financeiro:PortalB2BFinanceiroService){}
- // Module remains unavailable. No public sign-up or password-reset token delivery yet.
+ constructor(private readonly acesso:PortalB2BAcessoService,private readonly contas:PortalB2BContasService,private readonly leitura:PortalB2BLeituraService,private readonly estudio:PortalB2BEstudioService,private readonly perfil:PortalB2BPerfilService,private readonly carrinho:PortalB2BCarrinhoService,private readonly financeiro:PortalB2BFinanceiroService,private readonly email:PortalB2BEmailService){}
+ // Module remains unavailable. Rate limits also apply before the effective module check.
+ private async empresa(req:ReqPortal){const e=req.empresa?.id??0;await this.acesso.exigirEmpresa(e);return e;}
+ @Post('cadastro')
+ @HttpCode(200)
+ @Throttle({strict:{limit:3,ttl:60000}})
+ @Header('Cache-Control','private, no-store')
+ async cadastrar(@Req() req:ReqPortal,@Body() body:unknown){return this.email.cadastrar(await this.empresa(req),body);}
+ @Post('confirmacao/reenviar')
+ @HttpCode(200)
+ @Throttle({strict:{limit:3,ttl:60000}})
+ @Header('Cache-Control','private, no-store')
+ async reenviar(@Req() req:ReqPortal,@Body() body:unknown){
+  const e=await this.empresa(req),d=validar(z.object({email:z.string().trim().max(254).email()}).strict(),body);
+  return this.email.reenviar(e,d.email);
+ }
+ @Post('recuperacao/solicitar')
+ @HttpCode(200)
+ @Throttle({strict:{limit:3,ttl:60000}})
+ @Header('Cache-Control','private, no-store')
+ async recuperar(@Req() req:ReqPortal,@Body() body:unknown){
+  const e=await this.empresa(req),d=validar(z.object({email:z.string().trim().max(254).email()}).strict(),body);
+  return this.email.recuperar(e,d.email);
+ }
+ @Post('confirmacao')
+ @HttpCode(200)
+ @Throttle({strict:{limit:5,ttl:60000}})
+ @Header('Cache-Control','private, no-store')
+ async confirmar(@Req() req:ReqPortal,@Body() body:unknown){
+  const e=await this.empresa(req),d=validar(z.object({token:z.string().regex(/^[A-Za-z0-9_-]{43}$/),senha:z.string().min(12).max(72)}).strict(),body);
+  return this.contas.confirmarEmail(e,d.token,d.senha);
+ }
+ @Post('recuperacao/confirmar')
+ @HttpCode(200)
+ @Throttle({strict:{limit:5,ttl:60000}})
+ @Header('Cache-Control','private, no-store')
+ async redefinir(@Req() req:ReqPortal,@Body() body:unknown){
+  const e=await this.empresa(req),d=validar(z.object({token:z.string().regex(/^[A-Za-z0-9_-]{43}$/),senha:z.string().min(12).max(72)}).strict(),body);
+  return this.contas.redefinirSenha(e,d.token,d.senha);
+ }
  @Post('login')
  @HttpCode(200)
  @Throttle({strict:{limit:5,ttl:60000}})

@@ -1,5 +1,5 @@
 import 'reflect-metadata';
-import {afterAll,afterEach,beforeAll,beforeEach,describe,expect,it} from 'vitest';
+import {afterAll,afterEach,beforeAll,beforeEach,describe,expect,it,vi} from 'vitest';
 import {randomUUID} from 'node:crypto';
 import {existsSync} from 'node:fs';
 import {resolve} from 'node:path';
@@ -13,6 +13,7 @@ if(!compiled)throw Error('Compile o backend antes do teste.');
 const {AppModule}=require(compiled);
 const {PortalB2BLeituraService}=require(resolve(compiled,'..','atacado/portal-b2b-leitura.service.js'));
 const {PortalB2BContasService}=require(resolve(compiled,'..','atacado/portal-b2b-contas.service.js'));
+const {PortalB2BEmailService}=require(resolve(compiled,'..','atacado/portal-b2b-email.service.js'));
 const {PortalB2BPerfilService}=require(resolve(compiled,'..','atacado/portal-b2b-perfil.service.js'));
 const {PortalB2BVitrineService}=require(resolve(compiled,'..','atacado/portal-b2b-vitrine.service.js'));
 const {PortalB2BEstudioService}=require(resolve(compiled,'..','atacado/portal-b2b-estudio.service.js'));
@@ -281,6 +282,46 @@ describe('Comercial atacado: API real e isolamento',()=>{
   expect(await svc.reenviarConfirmacao(a.e.id,'expirada@example.invalid')).toBeNull();
   await expect(svc.confirmarEmail(a.e.id,expirada.tokenEntrega,senha)).rejects.toMatchObject({status:400});
   expect(await svc.confirmarEmail(a.e.id,reenvio.tokenEntrega,senha)).toEqual({confirmado:true});
+ });
+ it('portal B2B: entrega de confirmação e recuperação com resposta genérica',async()=>{
+  const a=await tenant(),b=await tenant(),email=app.get(PortalB2BEmailService),contas=app.get(PortalB2BContasService);
+  const dados={nome:'Comprador email QA',email:'entrega@example.invalid',tipoPessoaSolicitado:'JURIDICA',nomeComercial:'Mercado QA'};
+  const msgs:any[]=[];
+  vi.stubEnv('RESEND_API_KEY','');vi.stubEnv('RESEND_FROM_EMAIL','Bebfy <qa@example.invalid>');vi.stubEnv('FRONTEND_PUBLIC_URL','https://qa.example.invalid');
+  const fetchMock=vi.spyOn(globalThis,'fetch').mockImplementation(async(url,init)=>{expect(url).toBe('https://api.resend.com/emails');msgs.push(JSON.parse(String(init?.body)));return new Response('{}',{status:200})});
+  try{
+   await expect(email.cadastrar(a.e.id,dados)).rejects.toMatchObject({status:503});
+   expect(await db.compradorPortalB2B.count({where:{empresaId:a.e.id}})).toBe(0);
+   vi.stubEnv('RESEND_API_KEY','teste-sem-envio-real');
+   const resposta=await email.cadastrar(a.e.id,dados);
+   expect(resposta).toEqual({mensagem:expect.any(String)});expect(msgs).toHaveLength(1);
+   expect(await email.cadastrar(a.e.id,dados)).toEqual(resposta);expect(msgs).toHaveLength(1);
+   expect(await email.reenviar(a.e.id,dados.email)).toEqual(resposta);expect(msgs).toHaveLength(1);
+   const link=msgs[0].text.match(/https:\/\/[^\s]+/)[0],url=new URL(link),token=new URLSearchParams(url.hash.slice(1)).get('confirmar')!;
+   expect(url.pathname).toBe('/'+a.e.slug+'/loja');expect(url.search).toBe('');expect(msgs[0].to).toEqual([dados.email]);
+   expect(JSON.stringify(resposta)).not.toContain(token);
+   await expect(contas.confirmarEmail(b.e.id,token,senha)).rejects.toMatchObject({status:400});
+   expect(await contas.confirmarEmail(a.e.id,token,senha)).toEqual({confirmado:true});
+   await expect(contas.confirmarEmail(a.e.id,token,senha)).rejects.toMatchObject({status:400});
+   expect(await email.recuperar(a.e.id,dados.email)).toEqual(resposta);expect(msgs).toHaveLength(1);
+   const gestor=await db.usuario.findUniqueOrThrow({where:{funcionarioId:a.funcionario.id}});
+   const cliente=await db.cliente.create({data:{empresaId:a.e.id,nome:'Mercado email QA'}});
+   const tabela=await db.tabelaPrecoAtacado.create({data:{empresaId:a.e.id,nome:'Tabela email QA'}});
+   const perfil=await db.perfilClienteB2B.create({data:{empresaId:a.e.id,clienteId:cliente.id,tabelaId:tabela.id}});
+   const c=await db.compradorPortalB2B.findFirstOrThrow({where:{empresaId:a.e.id,email:dados.email}});
+   await contas.aprovar(a.e.id,gestor.id,c.id,perfil.id,1);
+   const sessao=await contas.autenticar(a.e.id,dados.email,senha);
+   expect(await email.recuperar(a.e.id,'inexistente@example.invalid')).toEqual(resposta);
+   expect(await email.recuperar(a.e.id,dados.email)).toEqual(resposta);expect(msgs).toHaveLength(2);
+   const reset=new URLSearchParams(new URL(msgs[1].text.match(/https:\/\/[^\s]+/)[0]).hash.slice(1)).get('recuperar')!;
+   expect(reset).not.toBe(token);
+   expect(await contas.redefinirSenha(a.e.id,reset,senha+'-nova')).toEqual({redefinida:true});
+   await expect(contas.validarSessao(a.e.id,sessao.token)).rejects.toMatchObject({status:401});
+   await expect(contas.redefinirSenha(a.e.id,reset,senha)).rejects.toMatchObject({status:400});
+   const loja='/atacado/portal-b2b/loja';
+   for(const rota of ['cadastro','confirmacao/reenviar','recuperacao/solicitar','confirmacao','recuperacao/confirmar'])expect((await request(app.getHttpServer()).post(loja+'/'+rota).set('x-tenant',a.e.slug).send({})).status).toBe(403);
+   expect(msgs).toHaveLength(2);
+  }finally{fetchMock.mockRestore();vi.unstubAllEnvs();}
  });
  it('portal B2B: dados próprios, endereços compartilhados com gestão e isolamento de compradores',async()=>{
   const a=await tenant(),b=await tenant(),contas=app.get(PortalB2BContasService),svc=app.get(PortalB2BPerfilService);
