@@ -127,3 +127,6 @@ Exceção opt-in por empresa, somente retirada, gestor e um único funcionário 
 
 ### 50.7i — contrato HTTP do comprador
 Jornada de retirada usa login, carrinho, revisão e envio HTTP reais com guards intactos. Catálogo de módulos compilado alterado apenas dentro do teste isolado com restauração em finally; nenhum caminho novo de liberação em produção. Testes de escopo entre duas contas do mesmo perfil, código com no-store, leitura de avisos, revogação de sessão, JWT ERP recusado e bloqueio efetivo fora da janela de teste. CI pendente. Ainda exige homologação visual específica do portal, além dos critérios de liberação comercial.
+
+## 50.8a — cadastro de promoções por produto e tabela
+Base administrativa com vigência inclusiva, desconto em pontos-base, revisão, auditoria, escopo de empresa, validação de publicação e limite de desconto da tabela. Promoções sobrepostas ativas são recusadas. Cadastro não altera preços, carrinho ou pedidos nesta subetapa; próxima rodada integra margem e preço transacional em todas as etapas. Gate PORTAL_B2B preservado. CI pendente.

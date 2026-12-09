@@ -522,6 +522,7 @@ model Produto {
   faixasPreco FaixaPrecoAtacado[]
   saldosDeposito SaldoDeposito[]
   itensTransferencia ItemTransferenciaDeposito[]
+  promocoesPortal PromocaoPortalB2B[]
   portalPublicado Boolean @default(false)
   portalNcmRevisado String? @db.VarChar(8)
   portalDescricao String? @db.VarChar(1000)
@@ -1747,6 +1748,7 @@ model TabelaPrecoAtacado {
  atualizadoEm DateTime @updatedAt
  faixas FaixaPrecoAtacado[]
  clientes PerfilClienteB2B[]
+ promocoesPortal PromocaoPortalB2B[]
  @@unique([empresaId,id])
  @@unique([empresaId,nome])
  @@index([empresaId,ativo])
@@ -2382,4 +2384,23 @@ model NotificacaoPedidoPortal {
  @@unique([empresaId,pedidoId,revisao,tipo],map:"NotificacaoPedidoPortal_evento_key")
  @@index([empresaId,criadoEm,id],map:"NotificacaoPedidoPortal_empresa_data_idx")
  @@index([empresaId,pedidoId,lidaEm],map:"NotificacaoPedidoPortal_pedido_leitura_idx")
+}
+
+model PromocaoPortalB2B {
+ id String @id @default(uuid())
+ empresaId Int
+ tabelaId String
+ tabela TabelaPrecoAtacado @relation(fields:[empresaId,tabelaId],references:[empresaId,id],onDelete:Restrict,map:"PromocaoPortalB2B_tabela_fkey")
+ produtoId Int
+ produto Produto @relation(fields:[empresaId,produtoId],references:[empresaId,id],onDelete:Restrict,map:"PromocaoPortalB2B_produto_fkey")
+ nome String @db.VarChar(120)
+ inicio DateTime @db.Date
+ fim DateTime @db.Date
+ descontoBps Int
+ ativo Boolean @default(false)
+ revisao Int @default(0)
+ criadoEm DateTime @default(now())
+ atualizadoEm DateTime @updatedAt
+ @@index([empresaId,tabelaId,produtoId,ativo,inicio,fim],map:"PromocaoPortalB2B_vigencia_idx")
+ @@index([empresaId,criadoEm,id],map:"PromocaoPortalB2B_lista_idx")
 }

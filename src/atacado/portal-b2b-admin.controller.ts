@@ -1,3 +1,4 @@
+import {PortalB2BPromocoesService} from './portal-b2b-promocoes.service';
 import {BadRequestException,Body,Controller,Get,Param,Patch,Query,Req,UseGuards} from '@nestjs/common';
 import {z} from 'zod';
 import {JwtAuthGuard} from '../core/auth/jwt-auth.guard';
@@ -18,7 +19,13 @@ function validar<T>(schema:z.ZodType<T>,dados:unknown):T{
 @UseGuards(JwtAuthGuard,TenantGuard,ModuloAtivoGuard)
 @ExigirModulo('PORTAL_B2B')
 export class PortalB2BAdminController{
- constructor(private readonly contas:PortalB2BContasService,private readonly acesso:PortalB2BAcessoService,private readonly vitrine:PortalB2BVitrineService,private readonly estudio:PortalB2BEstudioService,private readonly entrega:PortalB2BEntregaService){}
+ constructor(private readonly contas:PortalB2BContasService,private readonly acesso:PortalB2BAcessoService,private readonly vitrine:PortalB2BVitrineService,private readonly estudio:PortalB2BEstudioService,private readonly entrega:PortalB2BEntregaService,private readonly promocoes:PortalB2BPromocoesService){}
+ @Get('promocoes')
+ async listarPromocoes(@CurrentTenant() e:number,@Req() req:any,@Query('pagina') pagina?:string){await this.acesso.exigirEmpresa(e);return this.promocoes.listar(e,req.user.id,validar(z.coerce.number().int().min(1).max(100000),pagina??1));}
+ @Patch('promocoes')
+ async criarPromocao(@CurrentTenant() e:number,@Req() req:any,@Body() body:unknown){await this.acesso.exigirEmpresa(e);return this.promocoes.salvar(e,req.user.id,body);}
+ @Patch('promocoes/:id')
+ async alterarPromocao(@CurrentTenant() e:number,@Req() req:any,@Param('id') promocaoId:string,@Body() body:unknown){await this.acesso.exigirEmpresa(e);return this.promocoes.salvar(e,req.user.id,body,validar(id,promocaoId));}
  @Get('entrega')
  async consultarEntrega(@CurrentTenant() e:number,@Req() req:any){await this.acesso.exigirEmpresa(e);return this.entrega.consultar(e,req.user.id);}
  @Patch('entrega')
