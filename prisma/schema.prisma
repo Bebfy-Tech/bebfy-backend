@@ -2271,6 +2271,8 @@ model CompradorPortalB2B {
  emailConfirmadoEm DateTime?
  confirmacaoHash String? @unique @db.VarChar(64)
  confirmacaoExpiraEm DateTime?
+ recuperacaoHash String? @unique @db.VarChar(64)
+ recuperacaoExpiraEm DateTime?
  situacao SituacaoCompradorPortal @default(PENDENTE)
  revisao Int @default(0)
  criadoEm DateTime @default(now())

@@ -74,6 +74,56 @@ export class PortalB2BContasService{
   if(typeof token==='string'&&/^[A-Za-z0-9_-]{43}$/.test(token))await this.db.sessaoCompradorPortal.updateMany({where:{empresaId,tokenHash:digest(token),revogadaEm:null},data:{revogadaEm:new Date()}});
   return {encerrada:true};
  }
+ // Delivery descriptors are internal only; HTTP callers must receive a generic acknowledgement.
+ // At most one token issuance per minute per account; public IP/account throttling remains mandatory.
+ async reenviarConfirmacao(empresaId:number,email:string){
+  if(typeof email!=='string'||email.length>254)return null;
+  const token=randomBytes(32).toString('base64url'),agora=Date.now();
+  const where:Prisma.CompradorPortalB2BWhereInput={empresaId,email:email.trim().toLowerCase(),situacao:'PENDENTE',emailConfirmadoEm:null,OR:[{confirmacaoExpiraEm:null},{confirmacaoExpiraEm:{lte:new Date(agora+29*60000)}}]};
+  const r=await this.db.compradorPortalB2B.updateMany({where,data:{confirmacaoHash:digest(token),confirmacaoExpiraEm:new Date(agora+30*60000)}});
+  return r.count===1?{email:email.trim().toLowerCase(),tokenEntrega:token}:null;
+ }
+ async solicitarRecuperacao(empresaId:number,email:string){
+  if(typeof email!=='string'||email.length>254)return null;
+  const token=randomBytes(32).toString('base64url'),agora=Date.now();
+  const where:Prisma.CompradorPortalB2BWhereInput={empresaId,email:email.trim().toLowerCase(),situacao:'ATIVO',emailConfirmadoEm:{not:null},senhaHash:{not:null},perfil:{empresaId,ativo:true,cliente:{empresaId,ativo:true}},OR:[{recuperacaoExpiraEm:null},{recuperacaoExpiraEm:{lte:new Date(agora+19*60000)}}]};
+  const r=await this.db.compradorPortalB2B.updateMany({where,data:{recuperacaoHash:digest(token),recuperacaoExpiraEm:new Date(agora+20*60000)}});
+  return r.count===1?{email:email.trim().toLowerCase(),tokenEntrega:token}:null;
+ }
+ async redefinirSenha(empresaId:number,token:string,senha:string){
+  if(typeof token!=='string'||!/^[A-Za-z0-9_-]{43}$/.test(token))throw new BadRequestException('Recuperação inválida ou expirada.');
+  if(typeof senha!=='string'||senha.length<12||Buffer.byteLength(senha,'utf8')>72)throw new BadRequestException('Use senha de pelo menos 12 caracteres e até 72 bytes.');
+  const hash=digest(token);
+  const where:Prisma.CompradorPortalB2BWhereInput={empresaId,recuperacaoHash:hash,recuperacaoExpiraEm:{gt:new Date()},situacao:'ATIVO',emailConfirmadoEm:{not:null},perfil:{empresaId,ativo:true,cliente:{empresaId,ativo:true}}};
+  const conta=await this.db.compradorPortalB2B.findFirst({where,select:{id:true}});
+  if(!conta)throw new BadRequestException('Recuperação inválida ou expirada.');
+  const senhaHash=await bcrypt.hash(senha,12);
+  return this.comercial.serial(async tx=>{
+   await this.contaAtiva(tx,empresaId,conta.id);
+   const r=await tx.compradorPortalB2B.updateMany({where:{...where,id:conta.id,recuperacaoExpiraEm:{gt:new Date()}},data:{senhaHash,recuperacaoHash:null,recuperacaoExpiraEm:null,revisao:{increment:1}}});
+   if(r.count!==1)throw new BadRequestException('Recuperação inválida ou expirada.');
+   await tx.sessaoCompradorPortal.updateMany({where:{empresaId,compradorId:conta.id,revogadaEm:null},data:{revogadaEm:new Date()}});
+   await tx.logAuditoria.create({data:{empresaId,entidade:'CompradorPortalB2B',entidadeId:conta.id,acao:'REDEFINIR_SENHA_COMPRADOR_PORTAL'}});
+   return {redefinida:true};
+  });
+ }
+ async listarCompradores(empresaId:number,usuarioId:string,pagina=1,limite=20,q='',situacao?:'PENDENTE'|'ATIVO'|'BLOQUEADO'){
+  if(!Number.isSafeInteger(pagina)||pagina<1||pagina>100000||!Number.isSafeInteger(limite)||limite<1||limite>50||typeof q!=='string'||q.length>160||(situacao!==undefined&&!['PENDENTE','ATIVO','BLOQUEADO'].includes(situacao)))throw new BadRequestException('Filtros inválidos.');
+  return this.db.$transaction(async tx=>{
+   await this.gestor(tx,empresaId,usuarioId);
+   const texto={contains:q.trim(),mode:Prisma.QueryMode.insensitive};
+   const base={empresaId};
+   const where:Prisma.CompradorPortalB2BWhereInput={...base,...(situacao?{situacao}:{}),...(q.trim()?{OR:[{nome:texto},{email:texto}]}:{})};
+   const [total,pendentes,ativos,bloqueados,itens]=await Promise.all([
+    tx.compradorPortalB2B.count({where}),
+    tx.compradorPortalB2B.count({where:{...base,situacao:'PENDENTE'}}),
+    tx.compradorPortalB2B.count({where:{...base,situacao:'ATIVO'}}),
+    tx.compradorPortalB2B.count({where:{...base,situacao:'BLOQUEADO'}}),
+    tx.compradorPortalB2B.findMany({where,skip:(pagina-1)*limite,take:limite,orderBy:[{criadoEm:'desc'},{id:'desc'}],select:{...publicSelect,perfil:{select:{cliente:{select:{id:true,nome:true}}}}}})
+   ]);
+   return {total,pagina,limite,resumo:{pendentes,ativos,bloqueados},itens};
+  },{isolationLevel:Prisma.TransactionIsolationLevel.RepeatableRead});
+ }
  private async gestor(tx:Tx,empresaId:number,usuarioId:string){
   const ator=await tx.usuario.findFirst({where:{id:usuarioId,ativo:true,primeiroAcesso:false,funcionario:{empresaId,ativo:true,cargo:{in:['PROPRIETARIO','ADMINISTRADOR','GERENTE']}}},select:{id:true}});
   if(!ator)throw new ForbiddenException('Aprovação restrita aos gestores da empresa.');
@@ -99,7 +149,7 @@ export class PortalB2BContasService{
    const conta=await tx.compradorPortalB2B.findFirst({where:{empresaId,id},select:{situacao:true,revisao:true}});
    if(!conta)throw new NotFoundException('Solicitação não encontrada.');
    if(conta.revisao!==revisao||conta.situacao==='BLOQUEADO')throw new ConflictException('Solicitação alterada ou já bloqueada.');
-   const novo=await tx.compradorPortalB2B.update({where:{empresaId_id:{empresaId,id}},data:{situacao:'BLOQUEADO',confirmacaoHash:null,confirmacaoExpiraEm:null,revisao:{increment:1}},select:publicSelect});
+   const novo=await tx.compradorPortalB2B.update({where:{empresaId_id:{empresaId,id}},data:{situacao:'BLOQUEADO',confirmacaoHash:null,confirmacaoExpiraEm:null,recuperacaoHash:null,recuperacaoExpiraEm:null,revisao:{increment:1}},select:publicSelect});
    await tx.sessaoCompradorPortal.updateMany({where:{empresaId,compradorId:id,revogadaEm:null},data:{revogadaEm:new Date()}});
    await this.comercial.audit(tx,empresaId,ator,'CompradorPortalB2B',id,'BLOQUEAR_COMPRADOR_PORTAL',{revisao:novo.revisao});
    return novo;
