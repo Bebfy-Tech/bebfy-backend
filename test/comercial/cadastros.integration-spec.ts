@@ -631,6 +631,19 @@ describe('Comercial atacado: API real e isolamento',()=>{
   expect((await db.saldoDeposito.findFirstOrThrow({where:{empresaId:a.e.id,produtoId:p.id}})).reservada).toBe(0);
   expect(await svc.enviarPedido(c,envio)).toMatchObject({id:criado.id,repetido:true});
   const recompra=await svc.revisarRecompra(c,criado.id);expect(recompra.total).toBe('15');
+  const novaCampanha=await promos.salvar(a.e.id,gestor.id,{...dados,nome:'Oferta nova QA',descontoBps:1000});
+  const carrinho=await svc.consultar(c);
+  const saved=await svc.salvar(c,{revisao:carrinho.revisao,itens:[{produtoId:p.id,embalagemId:null,quantidade:3}]});
+  const novoDados={...d,revisao:saved.revisao};
+  const novaCotacao=await svc.revisarPedido(c,novoDados);
+  expect(novaCotacao.total).toBe('13.5');
+  const novo=await svc.enviarPedido(c,{...novoDados,chave:randomUUID(),confirmacao:novaCotacao.confirmacao});
+  const r=await request(app.getHttpServer()).post('/atacado/pedidos/'+novo.id+'/aprovar').set(a.h).send({revisao:0,depositoId:'principal-'+a.e.id,horas:24});
+  expect(r.status,JSON.stringify(r.body)).toBe(201);
+  expect(r.body.status).toBe('RESERVADO');expect(r.body.total).toBe('13.5');
+  await promos.salvar(a.e.id,gestor.id,{...dados,nome:'Oferta nova QA',revisao:novaCampanha.revisao,ativo:false},novaCampanha.id);
+  expect((await svc.detalhe(c,novo.id)).itens[0]).toMatchObject({total:'13.5',promocao:{id:novaCampanha.id}});
+  expect((await db.saldoDeposito.findFirstOrThrow({where:{empresaId:a.e.id,produtoId:p.id}})).reservada).toBe(3);
  });
  it('portal B2B: permissão financeira individual, crédito, títulos e retornáveis próprios',async()=>{
   const a=await tenant(),b=await tenant(),contas=app.get(PortalB2BContasService),svc=app.get(PortalB2BFinanceiroService);

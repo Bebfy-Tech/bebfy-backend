@@ -157,7 +157,7 @@ export class PedidosService{
     const snap=i.snapshot as unknown as ItemSnapshot;
     const entrada={tabelaId:tabela.id,produtoId:i.produtoId,embalagemId:snap.embalagemId,quantidade:snap.quantidade};
     const atual=origemPortal?await this.comercial.calcularPortal(tx,e,entrada):await this.comercial.calcular(tx,e,{...entrada,descontoPercentual:Number(snap.descontoPercentual)});
-    if(origemPortal){const promo='promocao' in atual?atual.promocao:undefined;if(JSON.stringify(promo??null)!==JSON.stringify(snap.promocao??null))throw new ConflictException('Promoção alterada ou encerrada. Gere nova solicitação.');}
+    if(origemPortal){const promo='promocao' in atual?atual.promocao:undefined;if(!!promo!==!!snap.promocao||promo&&snap.promocao&&(promo.id!==snap.promocao.id||promo.revisao!==snap.promocao.revisao||promo.nome!==snap.promocao.nome||promo.descontoBps!==snap.promocao.descontoBps||promo.inicio!==snap.promocao.inicio||promo.fim!==snap.promocao.fim))throw new ConflictException('Promoção alterada ou encerrada. Gere nova solicitação.');}
     if(atual.unidades!==i.unidades||!atual.total.eq(i.total))throw new ConflictException('Preço ou embalagem alterados.');
     const where={empresaId:e,depositoId:dep.id,produtoId:i.produtoId};
     const saldo=await tx.saldoDeposito.findFirst({where});
