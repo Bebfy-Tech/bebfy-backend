@@ -864,7 +864,7 @@ describe('Comercial atacado: API real e isolamento',()=>{
   expect(ok(await get(op+'/expedicao',a.op),200).atendimento).toEqual({endereco:'Rua QA, 1',valores:null});
   expect(previa.itens[0].semLote).toBe(2);
   fase=ok(await post(op+'/carregamento',{revisao:fase.revisao,linhas:[{itemId,loteId:null,quantidade:2}]},a.op));
-  const retirada={revisao:fase.revisao,recebedor:'Recebedor QA',confirmacaoPresencial:true};
+  const retirada={revisao:fase.revisao,recebedor:'Recebedor QA',confirmacaoPresencial:true,codigo:'000000000000'};
   expect((await post(op+'/retirada',retirada)).status).toBe(409);
   expect((await post(op+'/expedir',{revisao:fase.revisao})).status).toBe(409);
   const receber=ok(await post(op+'/recebimento',{revisao:fase.revisao}));
