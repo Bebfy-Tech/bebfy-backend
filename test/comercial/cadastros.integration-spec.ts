@@ -612,10 +612,16 @@ describe('Comercial atacado: API real e isolamento',()=>{
   expect((await promos.listar(a.e.id,gestor.id,1)).total).toBe(1);
   await svc.salvar(c,{revisao:0,itens:[{produtoId:p.id,embalagemId:null,quantidade:3}]});
   const d={revisao:1,enderecoId:e.id,pagamento:'AVISTA',observacao:null};
+  const leitura=app.get(PortalB2BLeituraService);
+  const vitrine=await leitura.catalogo(c);
+  expect(vitrine.itens[0].faixas[0]).toMatchObject({minimoUnidades:1,promocao:{nome:'Oferta QA',descontoBps:1000,bruto:'5',total:'4.5',economia:'0.5'}});
+  expect(vitrine.itens[0]).not.toHaveProperty('precoCusto');
   const q=await svc.revisarPedido(c,d);
   expect(q.total).toBe('13.5');expect(q.itens[0]).toMatchObject({bruto:'15',descontoValor:'1.5',total:'13.5',promocao:{id:promo.id,revisao:0,descontoBps:1000}});
   expect(q.itens[0]).not.toHaveProperty('margemPercentual');
   await db.produto.update({where:{id:p.id},data:{precoCusto:4}});
+  expect((await leitura.catalogo(c)).itens[0].faixas[0]).toMatchObject({promocaoIndisponivel:true});
+  expect((await leitura.catalogo(c)).itens[0].faixas[0]).not.toHaveProperty('promocao');
   expect((await svc.consultar(c)).total).toBeNull();
   await expect(svc.revisarPedido(c,d)).rejects.toMatchObject({status:400});
   await db.produto.update({where:{id:p.id},data:{precoCusto:2}});
@@ -630,6 +636,7 @@ describe('Comercial atacado: API real e isolamento',()=>{
   expect((await db.pedidoAtacado.findUniqueOrThrow({where:{id:criado.id}})).status).toBe('RASCUNHO');
   expect((await db.saldoDeposito.findFirstOrThrow({where:{empresaId:a.e.id,produtoId:p.id}})).reservada).toBe(0);
   expect(await svc.enviarPedido(c,envio)).toMatchObject({id:criado.id,repetido:true});
+  expect((await leitura.catalogo(c)).itens[0].faixas[0]).not.toHaveProperty('promocao');
   const recompra=await svc.revisarRecompra(c,criado.id);expect(recompra.total).toBe('15');
   const novaCampanha=await promos.salvar(a.e.id,gestor.id,{...dados,nome:'Oferta nova QA',descontoBps:1000});
   const carrinho=await svc.consultar(c);

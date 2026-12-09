@@ -133,3 +133,6 @@ Base administrativa com vigência inclusiva, desconto em pontos-base, revisão, 
 
 ### 50.8b — preço promocional transacional
 Desconto automático por tabela/produto e dia comercial, sem acúmulo com desconto manual; política de margem e limite do motor comercial permanece obrigatória. Carrinho, revisão, snapshot e aprovação revalidam campanha; mudanças invalidam a confirmação ou exigem nova solicitação. Pedidos já aprovados conservam valores. Teste de integração acrescentado. Vitrine ainda usa preços de tabela até 50.8c. Gate de produção preservado.
+
+### 50.8c — ofertas na vitrine
+Catálogo consulta campanhas vigentes em lote por empresa/tabela/página e calcula o total exato da quantidade mínima de cada faixa com negociarPreco, sem enviar custo ou margem ao comprador. Ofertas com política inválida não exibem preço promocional. Corrige tipagem da revalidação da 50.8b. Filtro global de ofertas, combos e cupons ainda não implementados; CI pendente. Gate preservado.

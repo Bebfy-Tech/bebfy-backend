@@ -156,8 +156,9 @@ export class PedidosService{
     if(origemPortal&&!await tx.produto.findFirst({where:{empresaId:e,id:i.produtoId,ativo:true,portalPublicado:true,ncm:{equals:this.db.produto.fields.portalNcmRevisado}},select:{id:true}}))throw new ConflictException('Produto não disponível no portal. Revise o pedido.');
     const snap=i.snapshot as unknown as ItemSnapshot;
     const entrada={tabelaId:tabela.id,produtoId:i.produtoId,embalagemId:snap.embalagemId,quantidade:snap.quantidade};
-    const atual=origemPortal?await this.comercial.calcularPortal(tx,e,entrada):await this.comercial.calcular(tx,e,{...entrada,descontoPercentual:Number(snap.descontoPercentual)});
-    if(origemPortal){const promo='promocao' in atual?atual.promocao:undefined;if(!!promo!==!!snap.promocao||promo&&snap.promocao&&(promo.id!==snap.promocao.id||promo.revisao!==snap.promocao.revisao||promo.nome!==snap.promocao.nome||promo.descontoBps!==snap.promocao.descontoBps||promo.inicio!==snap.promocao.inicio||promo.fim!==snap.promocao.fim))throw new ConflictException('Promoção alterada ou encerrada. Gere nova solicitação.');}
+    const atualPortal=origemPortal?await this.comercial.calcularPortal(tx,e,entrada):null;
+    const atual=atualPortal??await this.comercial.calcular(tx,e,{...entrada,descontoPercentual:Number(snap.descontoPercentual)});
+    if(origemPortal){const promo=atualPortal?.promocao;if(!!promo!==!!snap.promocao||promo&&snap.promocao&&(promo.id!==snap.promocao.id||promo.revisao!==snap.promocao.revisao||promo.nome!==snap.promocao.nome||promo.descontoBps!==snap.promocao.descontoBps||promo.inicio!==snap.promocao.inicio||promo.fim!==snap.promocao.fim))throw new ConflictException('Promoção alterada ou encerrada. Gere nova solicitação.');}
     if(atual.unidades!==i.unidades||!atual.total.eq(i.total))throw new ConflictException('Preço ou embalagem alterados.');
     const where={empresaId:e,depositoId:dep.id,produtoId:i.produtoId};
     const saldo=await tx.saldoDeposito.findFirst({where});

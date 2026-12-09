@@ -2,6 +2,7 @@ import {BadRequestException,ForbiddenException,Injectable,NotFoundException} fro
 import {Prisma} from '@prisma/client';
 import {PrismaService} from '../core/prisma/prisma.service';
 import {diaComercial,exigirVigencia} from './precos-regras';
+import {negociarPreco} from './condicoes-regras';
 import {consultarModulos} from '../common/modulos/plano-modulos';
 
 type Tx=Prisma.TransactionClient;
@@ -80,15 +81,34 @@ export class PortalB2BLeituraService{
    const [total,itens]=await Promise.all([
     tx.produto.count({where}),
     tx.produto.findMany({where,skip:(pagina-1)*limite,take:limite,orderBy:[{nome:'asc'},{id:'asc'}],select:{
-     id:true,nome:true,marca:true,ml:true,unidadeMedida:true,codigoBarras:true,portalDescricao:true,portalDestaque:true,
+     id:true,nome:true,marca:true,ml:true,unidadeMedida:true,codigoBarras:true,portalDescricao:true,portalDestaque:true,precoCusto:true,
      categoria:{select:{id:true,nome:true,empresaId:true}},foto:{select:{produtoId:true}},
      embalagens:{where:{empresaId:c.empresaId,ativo:true},select:{id:true,nome:true,fatorConversao:true},orderBy:[{fatorConversao:'asc'},{id:'asc'}]},
      faixasPreco:{where:faixas,select:{minimoUnidades:true,precoUnitario:true},orderBy:{minimoUnidades:'asc'}}
     }})
    ]);
-   const saldo=await this.disponibilidade(tx,c.empresaId,itens.map(p=>p.id));
+   const dia=diaComercial(),ids=itens.map(p=>p.id);
+   const [saldo,politica,promocoes]=await Promise.all([
+    this.disponibilidade(tx,c.empresaId,ids),
+    tx.tabelaPrecoAtacado.findFirstOrThrow({where:{empresaId:c.empresaId,id:faixas.tabelaId},select:{descontoMaximo:true,margemMinima:true}}),
+    tx.promocaoPortalB2B.findMany({where:{empresaId:c.empresaId,tabelaId:faixas.tabelaId,produtoId:{in:ids},ativo:true,inicio:{lte:dia},fim:{gte:dia}},select:{id:true,produtoId:true,nome:true,descontoBps:true,fim:true}}),
+   ]);
+   const porProduto=new Map<number,typeof promocoes>();
+   for(const promo of promocoes){const lista=porProduto.get(promo.produtoId)??[];lista.push(promo);porProduto.set(promo.produtoId,lista)}
+   function faixaPublica(f:{minimoUnidades:number;precoUnitario:Prisma.Decimal},custo:Prisma.Decimal,ativas:typeof promocoes){
+    if(!ativas.length)return f;
+    if(ativas.length!==1)return {...f,promocaoIndisponivel:true};
+    const promo=ativas[0];
+    try{
+     // Exact rounded total for the advertised threshold, not a rounded unit
+     // value multiplied on the client. Same policy as the checkout engine.
+     const v=negociarPreco(f.precoUnitario,custo,f.minimoUnidades,promo.descontoBps/100,politica.descontoMaximo,politica.margemMinima);
+     if(!v.descontoValor.gt(0))return f;
+     return {...f,promocao:{nome:promo.nome,descontoBps:promo.descontoBps,fim:promo.fim.toISOString().slice(0,10),bruto:v.bruto.toString(),total:v.total.toString(),economia:v.descontoValor.toString()}};
+    }catch(err){if(!(err instanceof BadRequestException))throw err;return {...f,promocaoIndisponivel:true}}
+   }
    const estado=(produtoId:number,unidades:number)=>saldo===null?'SOB_CONSULTA':(saldo.get(produtoId)??0)>=unidades?'DISPONIVEL':'INDISPONIVEL';
-   return {total,pagina,limite,pedidoMinimo:perfil.pedidoMinimo,itens:itens.map(({foto,faixasPreco,embalagens,categoria,...p})=>({...p,categoria:categoria?.empresaId===c.empresaId?{id:categoria.id,nome:categoria.nome}:null,temFoto:Boolean(foto),faixas:faixasPreco,disponibilidade:estado(p.id,1),embalagens:embalagens.map(b=>({...b,disponibilidade:estado(p.id,b.fatorConversao)}))})),aviso:'Preços e disponibilidade indicativos; sujeitos à validação e aprovação do pedido.'};
+   return {total,pagina,limite,pedidoMinimo:perfil.pedidoMinimo,itens:itens.map(({foto,faixasPreco,embalagens,categoria,precoCusto,...p})=>({...p,categoria:categoria?.empresaId===c.empresaId?{id:categoria.id,nome:categoria.nome}:null,temFoto:Boolean(foto),faixas:faixasPreco.map(f=>faixaPublica(f,precoCusto,porProduto.get(p.id)??[])),disponibilidade:estado(p.id,1),embalagens:embalagens.map(b=>({...b,disponibilidade:estado(p.id,b.fatorConversao)}))})),aviso:'Preços e disponibilidade indicativos; sujeitos à validação e aprovação do pedido.'};
   },{isolationLevel:Prisma.TransactionIsolationLevel.RepeatableRead});
  }
  async pedidos(c:CompradorContexto,pagina=1,limite=20){
