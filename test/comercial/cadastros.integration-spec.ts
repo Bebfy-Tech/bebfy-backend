@@ -15,6 +15,7 @@ const {PortalB2BLeituraService}=require(resolve(compiled,'..','atacado/portal-b2
 const {PortalB2BContasService}=require(resolve(compiled,'..','atacado/portal-b2b-contas.service.js'));
 const {PortalB2BPerfilService}=require(resolve(compiled,'..','atacado/portal-b2b-perfil.service.js'));
 const {PortalB2BVitrineService}=require(resolve(compiled,'..','atacado/portal-b2b-vitrine.service.js'));
+const {PortalB2BEstudioService}=require(resolve(compiled,'..','atacado/portal-b2b-estudio.service.js'));
 describe('Comercial atacado: API real e isolamento',()=>{
  const db=new PrismaClient();let app:INestApplication;
  const base='/atacado/comercial',senha='senha-comercial-QA-2026';
@@ -297,6 +298,34 @@ describe('Comercial atacado: API real e isolamento',()=>{
   expect((await db.enderecoClienteB2B.findUniqueOrThrow({where:{id:filial.endereco.id}})).ativo).toBe(false);
   await contas.bloquear(a.e.id,gestor.id,c.compradorId,3);
   await expect(svc.enderecos(c)).rejects.toMatchObject({status:401});
+ });
+ it('portal B2B: estúdio próprio, rascunho isolado, publicação e descarte',async()=>{
+  const a=await tenant(),b=await tenant(),svc=app.get(PortalB2BEstudioService);
+  const gestor=await db.usuario.findUniqueOrThrow({where:{funcionarioId:a.funcionario.id}});
+  const operador=await db.usuario.findUniqueOrThrow({where:{funcionarioId:a.operador.id}});
+  const inicial=await svc.consultar(a.e.id,gestor.id);
+  expect(inicial.revisao).toBe(0);expect(inicial.rascunho).toBeNull();
+  const configuracao={...inicial.publicada,titulo:'Minha loja QA',tema:'CLARO',corPrincipal:'#224488',banners:[{id:randomUUID(),titulo:'Novidades',texto:'Confira nosso catálogo',ativo:true,corFundo:null},{id:randomUUID(),titulo:'Oculto',texto:'Rascunho de banner',ativo:false,corFundo:null}]};
+  await expect(svc.salvarRascunho(a.e.id,operador.id,{revisao:0,configuracao})).rejects.toMatchObject({status:403});
+  await expect(svc.salvarRascunho(b.e.id,gestor.id,{revisao:0,configuracao})).rejects.toMatchObject({status:403});
+  await expect(svc.salvarRascunho(a.e.id,gestor.id,{revisao:0,configuracao:{...configuracao,corPrincipal:'url(https://example.invalid)'}})).rejects.toMatchObject({status:400});
+  const r=await svc.salvarRascunho(a.e.id,gestor.id,{revisao:0,configuracao});
+  expect(r.revisao).toBe(1);
+  expect((await svc.visualPublicado(a.e.id)).configuracao.titulo).toBe(inicial.publicada.titulo);
+  expect((await svc.visualPublicado(b.e.id)).configuracao.titulo).toBe(inicial.publicada.titulo);
+  await expect(svc.publicar(a.e.id,gestor.id,{revisao:0})).rejects.toMatchObject({status:409});
+  const p=await svc.publicar(a.e.id,gestor.id,{revisao:1});
+  expect(p.revisaoPublicada).toBe(2);
+  const visual=await svc.visualPublicado(a.e.id);
+  expect(visual.configuracao.titulo).toBe('Minha loja QA');expect(visual.configuracao.banners).toHaveLength(1);
+  expect(visual).not.toHaveProperty('rascunho');
+  expect((await svc.consultar(a.e.id,gestor.id)).rascunho).toBeNull();
+  await svc.salvarRascunho(a.e.id,gestor.id,{revisao:2,configuracao:{...configuracao,titulo:'Não publicar'}});
+  await svc.descartar(a.e.id,gestor.id,{revisao:3});
+  expect((await svc.visualPublicado(a.e.id)).configuracao.titulo).toBe('Minha loja QA');
+  expect((await svc.visualPublicado(b.e.id)).configuracao.titulo).toBe(inicial.publicada.titulo);
+  expect(await db.identidadeVisualEmpresa.findUnique({where:{empresaId:a.e.id}})).toBeNull();
+  expect((await request(app.getHttpServer()).get('/atacado/portal-b2b/admin/estudio').set(a.h)).status).toBe(403);
  });
  it('homologa orçamento, endereço, crédito, reserva concorrente, cancelamento e expiração',async()=>{
   const a=await tenant(),b=await tenant(),server=app.getHttpServer();

@@ -138,6 +138,7 @@ model Empresa {
   vendedoresAtacado VendedorAtacado[]
   perfisB2B PerfilClienteB2B[]
   compradoresPortal CompradorPortalB2B[]
+  estudioPortal EstudioPortalB2B?
 
   orcamentosAtacado OrcamentoAtacado[]
   pedidosAtacado PedidoAtacado[]
@@ -2303,4 +2304,16 @@ model SessaoCompradorPortal {
  criadoEm DateTime @default(now())
  @@index([empresaId,compradorId,revogadaEm])
  @@index([expiraEm])
+}
+
+model EstudioPortalB2B {
+ empresaId Int @id
+ empresa Empresa @relation(fields:[empresaId],references:[id],onDelete:Cascade)
+ revisao Int @default(0)
+ revisaoPublicada Int @default(0)
+ publicada Json?
+ rascunho Json?
+ atualizadoEm DateTime @updatedAt
+ publicadoEm DateTime?
+ atualizadoPor String
 }

@@ -7,6 +7,7 @@ import {CurrentTenant} from '../common/decorators/current-tenant.decorator';
 import {PortalB2BContasService} from './portal-b2b-contas.service';
 import {PortalB2BAcessoService} from './portal-b2b-acesso.service';
 import {PortalB2BVitrineService} from './portal-b2b-vitrine.service';
+import {PortalB2BEstudioService} from './portal-b2b-estudio.service';
 import {id,revisao} from './comercial.dto';
 
 function validar<T>(schema:z.ZodType<T>,dados:unknown):T{
@@ -16,7 +17,15 @@ function validar<T>(schema:z.ZodType<T>,dados:unknown):T{
 @UseGuards(JwtAuthGuard,TenantGuard,ModuloAtivoGuard)
 @ExigirModulo('PORTAL_B2B')
 export class PortalB2BAdminController{
- constructor(private readonly contas:PortalB2BContasService,private readonly acesso:PortalB2BAcessoService,private readonly vitrine:PortalB2BVitrineService){}
+ constructor(private readonly contas:PortalB2BContasService,private readonly acesso:PortalB2BAcessoService,private readonly vitrine:PortalB2BVitrineService,private readonly estudio:PortalB2BEstudioService){}
+ @Get('estudio')
+ async consultarEstudio(@CurrentTenant() e:number,@Req() req:any){await this.acesso.exigirEmpresa(e);return this.estudio.consultar(e,req.user.id);}
+ @Patch('estudio/rascunho')
+ async rascunho(@CurrentTenant() e:number,@Req() req:any,@Body() dados:unknown){await this.acesso.exigirEmpresa(e);return this.estudio.salvarRascunho(e,req.user.id,dados);}
+ @Patch('estudio/publicar')
+ async publicar(@CurrentTenant() e:number,@Req() req:any,@Body() dados:unknown){await this.acesso.exigirEmpresa(e);return this.estudio.publicar(e,req.user.id,dados);}
+ @Patch('estudio/descartar')
+ async descartar(@CurrentTenant() e:number,@Req() req:any,@Body() dados:unknown){await this.acesso.exigirEmpresa(e);return this.estudio.descartar(e,req.user.id,dados);}
  @Get('vitrine')
  async listarVitrine(@CurrentTenant() e:number,@Req() req:any,@Query('pagina') pagina?:string,@Query('limite') limite?:string,@Query('q') q?:string){
   await this.acesso.exigirEmpresa(e);
