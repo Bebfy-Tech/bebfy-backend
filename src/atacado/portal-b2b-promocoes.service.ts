@@ -1,3 +1,4 @@
+import {lockEmpresaDepositos} from '../saas/depositos-entitlement';
 import {BadRequestException,ConflictException,ForbiddenException,Injectable,NotFoundException} from '@nestjs/common';
 import {Prisma} from '@prisma/client';
 import {z} from 'zod';
@@ -33,7 +34,7 @@ export class PortalB2BPromocoesService{
   return this.comercial.serial(async tx=>{
    await this.gestor(tx,e,a);
    // Serialize writes for the tenant, including creation of the first campaign.
-   await tx.$queryRaw`SELECT "id" FROM "Empresa" WHERE "id"=${e} FOR UPDATE`;
+   await lockEmpresaDepositos(tx,e);
    const anterior=id?await tx.promocaoPortalB2B.findFirst({where:{empresaId:e,id}}):null;
    if(id&&!anterior)throw new NotFoundException('Promoção não encontrada.');
    if(anterior?anterior.revisao!==revisao:revisao!==0)throw new ConflictException('Promoção alterada. Atualize.');

@@ -634,7 +634,7 @@ describe('Comercial atacado: API real e isolamento',()=>{
   await promos.salvar(a.e.id,gestor.id,{...dados,descontoBps:2000,revisao:editada.revisao,ativo:false},promo.id);
   expect((await aprovar()).status).toBe(409);
   expect((await db.pedidoAtacado.findUniqueOrThrow({where:{id:criado.id}})).status).toBe('RASCUNHO');
-  expect((await db.saldoDeposito.findFirstOrThrow({where:{empresaId:a.e.id,produtoId:p.id}})).reservada).toBe(0);
+  expect((await db.saldoDeposito.aggregate({where:{empresaId:a.e.id,produtoId:p.id},_sum:{reservada:true}}))._sum.reservada??0).toBe(0);
   expect(await svc.enviarPedido(c,envio)).toMatchObject({id:criado.id,repetido:true});
   expect((await leitura.catalogo(c)).itens[0].faixas[0]).not.toHaveProperty('promocao');
   const recompra=await svc.revisarRecompra(c,criado.id);expect(recompra.total).toBe('15');
