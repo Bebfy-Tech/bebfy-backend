@@ -2275,8 +2275,22 @@ model CompradorPortalB2B {
  revisao Int @default(0)
  criadoEm DateTime @default(now())
  atualizadoEm DateTime @updatedAt
+ sessoes SessaoCompradorPortal[]
  @@unique([empresaId,email])
  @@unique([empresaId,id])
  @@index([empresaId,situacao,criadoEm])
  @@index([empresaId,perfilId])
+}
+
+model SessaoCompradorPortal {
+ id String @id @default(uuid())
+ empresaId Int
+ compradorId String
+ comprador CompradorPortalB2B @relation(fields:[empresaId,compradorId],references:[empresaId,id],onDelete:Restrict)
+ tokenHash String @unique @db.VarChar(64)
+ expiraEm DateTime
+ revogadaEm DateTime?
+ criadoEm DateTime @default(now())
+ @@index([empresaId,compradorId,revogadaEm])
+ @@index([expiraEm])
 }
