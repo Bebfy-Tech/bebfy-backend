@@ -18,3 +18,7 @@ Pendências: revisar densidade e consistência em viewport real, white label e a
 ## UX09 — paginação de catálogo (primeiro lote backend)
 
 Novas rotas GET /produtos/paginados (ativos) e /produtos/gestao/paginados (permissão PRODUTOS_GERENCIAR), com limite 1–50, busca textual insensível a caixa, código interno numérico exato, filtros de situação/categoria/estoque/validade e ordenação estável por id como desempate. Contagens e página em transação RepeatableRead; resumo geral independente dos filtros. Validade usa calendário America/Sao_Paulo, saldo positivo e intervalo inclusivo de hoje até +30 dias. Busca por id passa a ser exata e ordenação nominal segue collation do banco, diferenças em relação à antiga filtragem local a validar. Rotas legadas inalteradas; listagem paginada ainda não integrada à UI e edição em massa permanece no contrato anterior. Testes de isolamento, limites e ordenação adicionados; resultado pendente. Não medir ganho de desempenho antes de benchmark representativo.
+
+## Validação da paginação e início da etapa 50
+
+Backend 71fa1525daf8faf6a5ee0cbbe2ccd314d49cc67f CI 48324455727 aprovado; frontend 13926079ffd41047eb0cda9e4f067f200740479d CI 48325020818 e navegador 48325020763 aprovados. As revisões iniciais UX01–09 estão testadas; não equivalem à homologação integral. Medição de desempenho pós-paginação, revisão visual real e demais pendências registradas continuam abertas. Etapa 50 começa sem ativação pública.
