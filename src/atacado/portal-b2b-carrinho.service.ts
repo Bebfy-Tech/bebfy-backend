@@ -1,3 +1,4 @@
+import {codigoCupomDto,cupomSnapshotDto} from './cupom-portal-regras';
 import {selecaoComboDto} from './combo-portal-regras';
 import type {SelecaoCombo} from './combo-portal-regras';
 function lerCombo(v:unknown):SelecaoCombo|null{if(v==null)return null;const r=selecaoComboDto.safeParse(v);if(!r.success)throw new ConflictException('Seleção de combo inválida. Limpe o carrinho.');return r.data;}
@@ -27,8 +28,8 @@ const autorizarTerceiroDto=z.object({revisao:z.number().int().min(0).max(2147483
 const cancelarDto=z.object({revisao:z.number().int().min(0).max(2147483646),motivo:z.string().trim().min(3).max(500)}).strict();
 const promocaoSnapshot=z.object({id:z.string(),revisao:z.number().int(),nome:z.string(),descontoBps:z.number().int().min(1).max(9900),inicio:z.string(),fim:z.string()}).strict();
 const comboSnapshot=selecaoComboDto.extend({nome:z.string(),descontoBps:z.number().int(),inicio:z.string(),fim:z.string()}).strict();
-const snapshotItem=item.extend({combo:comboSnapshot.optional(),promocao:promocaoSnapshot.optional(),bruto:z.string().optional(),descontoValor:z.string().optional(),produtoNome:z.string(),embalagemNome:z.string(),unidades:z.number().int().positive(),precoUnitario:z.string(),total:z.string()}).strip();
-const snapshotCondicoes=z.object({comboPortal:comboSnapshot.optional(),enderecoNome:z.string().nullable(),enderecoEntrega:z.string().nullable(),pagamento:z.enum(['AVISTA','PRAZO']),prazoDias:z.number().int().nonnegative(),entregaPortal:snapshotEntregaPortal.optional()}).strip();
+const snapshotItem=item.extend({cupom:cupomSnapshotDto.optional(),combo:comboSnapshot.optional(),promocao:promocaoSnapshot.optional(),bruto:z.string().optional(),descontoValor:z.string().optional(),produtoNome:z.string(),embalagemNome:z.string(),unidades:z.number().int().positive(),precoUnitario:z.string(),total:z.string()}).strip();
+const snapshotCondicoes=z.object({cupomPortal:cupomSnapshotDto.optional(),comboPortal:comboSnapshot.optional(),enderecoNome:z.string().nullable(),enderecoEntrega:z.string().nullable(),pagamento:z.enum(['AVISTA','PRAZO']),prazoDias:z.number().int().nonnegative(),entregaPortal:snapshotEntregaPortal.optional()}).strip();
 const resumoPedido={id:true,status:true,faseOperacional:true,revisao:true,total:true,criadoEm:true,atualizadoEm:true,expedidoEm:true} as const;
 const acompanhamentoPedido={...resumoPedido,condicoes:true,retiradaRecebedor:true,carregamentoEm:true,reservaAte:true} as const;
 type DadosAcompanhamento={status:string;faseOperacional:string;condicoes:Prisma.JsonValue;retiradaRecebedor:string|null;carregamentoEm:Date|null;reservaAte:Date|null};
@@ -46,11 +47,11 @@ function acompanhamentoRetirada(p:DadosAcompanhamento,agora:Date){
 }
 function permiteAutorizarTerceiro(p:{status:string;reservaAte:Date|null},agora=new Date()){return p.status==='RASCUNHO'||p.status==='RESERVADO'&&!!p.reservaAte&&p.reservaAte>agora;}
 const detalhePedido={...acompanhamentoPedido,orcamento:{select:{observacao:true,validadeAte:true}},itens:{select:{produtoId:true,unidades:true,total:true,snapshot:true},orderBy:{produtoId:'asc' as const}}} as const;
-const finalizarDto=z.object({revisao:z.number().int().min(1).max(2147483646),enderecoId:z.string().trim().min(1).max(80).nullable(),modalidade:modalidadePortal.optional(),horarioRetiradaSolicitado:horarioSolicitadoDto.optional(),pagamento:z.enum(['AVISTA','PRAZO']),observacao:z.string().trim().max(1000).nullable()}).strict();
+const finalizarDto=z.object({cupom:codigoCupomDto.optional(),revisao:z.number().int().min(1).max(2147483646),enderecoId:z.string().trim().min(1).max(80).nullable(),modalidade:modalidadePortal.optional(),horarioRetiradaSolicitado:horarioSolicitadoDto.optional(),pagamento:z.enum(['AVISTA','PRAZO']),observacao:z.string().trim().max(1000).nullable()}).strict();
 const enviarDto=finalizarDto.extend({chave:z.string().uuid(),confirmacao:z.string().regex(/^[a-f0-9]{64}$/)}).strict();
-type Finalizar={revisao:number;enderecoId:string|null;modalidade?:'ENTREGA'|'RETIRADA';horarioRetiradaSolicitado?:string;pagamento:'AVISTA'|'PRAZO';observacao:string|null};
+type Finalizar={cupom?:string;revisao:number;enderecoId:string|null;modalidade?:'ENTREGA'|'RETIRADA';horarioRetiradaSolicitado?:string;pagamento:'AVISTA'|'PRAZO';observacao:string|null};
 const hash=(dados:unknown)=>createHash('sha256').update(JSON.stringify(dados)).digest('hex');
-function normalizarFinalizacao(d: z.output<typeof finalizarDto>):Finalizar{return {revisao:d.revisao,enderecoId:d.enderecoId??null,...(d.modalidade?{modalidade:d.modalidade}:{}),...(d.horarioRetiradaSolicitado?{horarioRetiradaSolicitado:d.horarioRetiradaSolicitado}:{}),pagamento:d.pagamento!,observacao:d.observacao??null}}
+function normalizarFinalizacao(d: z.output<typeof finalizarDto>):Finalizar{return {revisao:d.revisao,...(d.cupom?{cupom:d.cupom}:{}),enderecoId:d.enderecoId??null,...(d.modalidade?{modalidade:d.modalidade}:{}),...(d.horarioRetiradaSolicitado?{horarioRetiradaSolicitado:d.horarioRetiradaSolicitado}:{}),pagamento:d.pagamento!,observacao:d.observacao??null}}
 type Linha={produtoId:number;embalagemId:string|null;quantidade:number};
 function validarItens(dados:unknown):Linha[]{
  const v=itens.safeParse(dados);
@@ -104,6 +105,7 @@ export class PortalB2BCarrinhoService{
   const linhas=validarItens(row.itens);
   const diaPreco=diaComercial();
   const selecao=lerCombo(row.combo);
+  if(d.cupom&&selecao)throw new BadRequestException('Cupom não pode ser combinado com combo.');
   const cotacao=await this.cotar(tx,c,perfil,linhas,diaPreco,selecao);
   if(!cotacao.minimoAtingido||cotacao.total===null)throw new BadRequestException('Revise os itens e o pedido mínimo.');
   if(d.horarioRetiradaSolicitado&&d.modalidade!=='RETIRADA')throw new BadRequestException('Agendamento exclusivo para retirada.');
@@ -115,7 +117,7 @@ export class PortalB2BCarrinhoService{
   const validadeAte=new Date(diaComercial().getTime()+86400000).toISOString().slice(0,10);
   let dados:Awaited<ReturnType<PedidosService['calcularSolicitacaoPortalTx']>>;
   try{
-   dados=await this.pedidos.calcularSolicitacaoPortalTx(tx,c.empresaId,{perfilId:c.perfilId,enderecoId:d.enderecoId,validadeAte,pagamento:d.pagamento,observacao:d.observacao,itens:linhas.map(i=>({...i,descontoPercentual:0}))},d.modalidade,d.horarioRetiradaSolicitado,diaPreco,selecao);
+   dados=await this.pedidos.calcularSolicitacaoPortalTx(tx,c.empresaId,{perfilId:c.perfilId,enderecoId:d.enderecoId,validadeAte,pagamento:d.pagamento,observacao:d.observacao,itens:linhas.map(i=>({...i,descontoPercentual:0}))},d.modalidade,d.horarioRetiradaSolicitado,diaPreco,selecao,d.cupom?{codigo:d.cupom,compradorId:c.compradorId}:undefined);
   }catch(err){
    if(err instanceof BadRequestException||err instanceof NotFoundException)throw new BadRequestException('Condições comerciais indisponíveis. Revise o pedido.');
    throw err;
@@ -123,7 +125,8 @@ export class PortalB2BCarrinhoService{
   // Digest binds the reviewed snapshot, not a credential or proof of authorization.
   const confirmacao=hash({c,d,validadeAte,dados:{...dados,total:dados.total.toString()}});
   const cond=snapshotCondicoes.parse(dados.condicoes);
-  return {dados,resposta:{revisao:d.revisao,confirmacao,itens:cotacao.itens,total:dados.total.toString(),endereco,entregaPortal:cond.entregaPortal??null,pagamento:d.pagamento,observacao:d.observacao,validadeAte,aviso:'Solicitação sujeita à aprovação, estoque, entrega e condições comerciais. Nenhuma cobrança ou reserva automática.'}};
+  const itensCupom=cond.cupomPortal?(dados.itens as unknown as {produtoId:number;produtoNome:string;embalagemId:string|null;embalagemNome:string;quantidade:number;unidades:number;precoUnitario:string;total:string;bruto:string;descontoValor:string;cupom:unknown}[]).map(i=>({produtoId:i.produtoId,nome:i.produtoNome,embalagemId:i.embalagemId,embalagemNome:i.embalagemNome,quantidade:i.quantidade,unidades:i.unidades,precoUnitario:i.precoUnitario,total:i.total,bruto:i.bruto,descontoValor:i.descontoValor,cupom:i.cupom,situacao:'COTADO' as const})):null;
+  return {dados,resposta:{revisao:d.revisao,confirmacao,...(cond.cupomPortal?{cupomPortal:cond.cupomPortal}:{}),itens:itensCupom??cotacao.itens,total:dados.total.toString(),endereco,entregaPortal:cond.entregaPortal??null,pagamento:d.pagamento,observacao:d.observacao,validadeAte,aviso:'Solicitação sujeita à aprovação, estoque, entrega e condições comerciais. Nenhuma cobrança ou reserva automática.'}};
  }
  async revisarPedido(c:Contexto,body:unknown,tokenHttp?:string){
   const v=finalizarDto.safeParse(body);if(!v.success||tokenHttp!==undefined&&!v.data.modalidade)throw new BadRequestException('Dados da finalização inválidos.');
@@ -207,7 +210,7 @@ export class PortalB2BCarrinhoService{
     const snap=snapshotItem.safeParse(i.snapshot);
     if(!snap.success)throw new ConflictException('Detalhes do item indisponíveis.');
     const s=snap.data;
-    return {produtoId:i.produtoId,nome:s.produtoNome,embalagemId:s.embalagemId??null,embalagemNome:s.embalagemNome,quantidade:s.quantidade,unidades:i.unidades,precoUnitario:s.precoUnitario,total:i.total.toString(),...(s.promocao?{promocao:s.promocao,bruto:s.bruto,descontoValor:s.descontoValor}:{}),...(s.combo?{combo:s.combo,bruto:s.bruto,descontoValor:s.descontoValor}:{})};
+    return {produtoId:i.produtoId,nome:s.produtoNome,embalagemId:s.embalagemId??null,embalagemNome:s.embalagemNome,quantidade:s.quantidade,unidades:i.unidades,precoUnitario:s.precoUnitario,total:i.total.toString(),...(s.promocao?{promocao:s.promocao,bruto:s.bruto,descontoValor:s.descontoValor}:{}),...(s.combo?{combo:s.combo,bruto:s.bruto,descontoValor:s.descontoValor}:{}),...(s.cupom?{cupom:s.cupom,bruto:s.bruto,descontoValor:s.descontoValor}:{})};
    });
    return {...p,total:p.total.toString(),...cond.data,terceiroRetiradaAutorizado:cond.data.entregaPortal?.modalidade==='RETIRADA'?terceiroAutorizado(condicoes):null,podeAutorizarTerceiro:cond.data.entregaPortal?.modalidade==='RETIRADA'&&permiteAutorizarTerceiro({...p,reservaAte}),codigoRetirada:cond.data.entregaPortal?.modalidade==='RETIRADA'?codigoRetirada(c.empresaId,{...p,carregamentoEm,reservaAte}):null,acompanhamentoRetirada:acompanhamentoRetirada({...p,condicoes,retiradaRecebedor,carregamentoEm,reservaAte},new Date()),retiradaConfirmada:!!retiradaRecebedor&&p.status==='EXPEDIDO',observacao:orcamento.observacao,validadeAte:orcamento.validadeAte,itens:linhas,podeCancelar:p.status==='RASCUNHO'&&p.faseOperacional==='AGUARDANDO'};
   },{isolationLevel:Prisma.TransactionIsolationLevel.RepeatableRead});

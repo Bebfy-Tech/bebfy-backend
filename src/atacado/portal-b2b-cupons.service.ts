@@ -6,7 +6,7 @@ import {ComercialService} from './comercial.service';
 import {dataComercial,diaComercial} from './precos-regras';
 import {lockEmpresaDepositos} from '../saas/depositos-entitlement';
 const dia=z.string().regex(/^\d{4}-\d{2}-\d{2}$/);
-export const codigoCupomDto=z.string().trim().toUpperCase().regex(/^[A-Z0-9][A-Z0-9_-]{2,31}$/);
+import {codigoCupomDto} from './cupom-portal-regras';
 const dto=z.object({codigo:codigoCupomDto,nome:z.string().trim().min(2).max(120),tabelaId:z.string().trim().min(1).max(80),inicio:dia,fim:dia,descontoBps:z.number().int().min(1).max(9900),pedidoMinimoCentavos:z.number().int().min(0).max(2147483647),limiteTotal:z.number().int().min(1).max(1000000),limitePorComprador:z.number().int().min(1).max(1000000),ativo:z.boolean(),revisao:z.number().int().min(0).max(2147483646)}).strict().refine(d=>d.limitePorComprador<=d.limiteTotal);
 export function validarCupom(body:unknown){
  const v=dto.safeParse(body);
@@ -26,7 +26,7 @@ export class PortalB2BCuponsService{
  async listar(e:number,a:string,pagina:number){
   return this.db.$transaction(async tx=>{
    await this.gestor(tx,e,a);const where={empresaId:e};
-   const [total,itens]=await Promise.all([tx.cupomPortalB2B.count({where}),tx.cupomPortalB2B.findMany({where,skip:(pagina-1)*20,take:20,orderBy:[{criadoEm:'desc'},{id:'desc'}],include:{tabela:{select:{nome:true}}}})]);
+   const [total,itens]=await Promise.all([tx.cupomPortalB2B.count({where}),tx.cupomPortalB2B.findMany({where,skip:(pagina-1)*20,take:20,orderBy:[{criadoEm:'desc'},{id:'desc'}],include:{tabela:{select:{nome:true}},_count:{select:{usos:true}}}})]);
    return {total,pagina,limite:20,itens};
   },{isolationLevel:Prisma.TransactionIsolationLevel.RepeatableRead});
  }
@@ -42,6 +42,11 @@ export class PortalB2BCuponsService{
    if(!apenasInativar){
     const tabela=await tx.tabelaPrecoAtacado.findFirst({where:{empresaId:e,id:dados.tabelaId,ativo:true},select:{descontoMaximo:true}});
     if(!tabela||new Prisma.Decimal(dados.descontoBps).div(100).gt(tabela.descontoMaximo))throw new BadRequestException('Tabela ativa e desconto dentro do limite são obrigatórios.');
+   }
+   if(anterior){
+    const total=await tx.usoCupomPortalB2B.count({where:{empresaId:e,cupomId:anterior.id}});
+    const porComprador=await tx.usoCupomPortalB2B.groupBy({by:['compradorId'],where:{empresaId:e,cupomId:anterior.id},_count:{compradorId:true}});
+    if(total>dados.limiteTotal||porComprador.some(x=>x._count.compradorId>dados.limitePorComprador))throw new BadRequestException('Limites inferiores às utilizações já registradas.');
    }
    if(dados.ativo&&dados.fim<diaComercial())throw new BadRequestException('Cupom vencido.');
    if(await tx.cupomPortalB2B.findFirst({where:{empresaId:e,codigo:dados.codigo,...(id?{id:{not:id}}:{})},select:{id:true}}))throw new ConflictException('Código de cupom já cadastrado.');

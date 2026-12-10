@@ -154,3 +154,6 @@ Corrige tipagem de embalagem opcional na expansão do combo. Cenário de integra
 
 ### 50.8e.1 — gestão de cupons
 Cadastro administrativo por empresa e tabela, código ASCII normalizado e único por empresa, validade, percentual, mínimo em centavos, limite global e por comprador, revisão, auditoria e permissões. Código/tabela imutáveis após criação. Ainda não aplica descontos, não consome limites e não expõe cupom ao comprador; consumo transacional na aprovação, margem por item, não acumulação e política de devolução precisam ser integrados. Gate preservado. CI pendente.
+
+### 50.8e.2 — aplicação de cupom no checkout
+Código opcional na revisão/envio (não persiste no carrinho). Exclusivo, recusa combos e promoção individual vigente. Mínimo sobre bruto dos produtos, mínimo comercial após desconto, frete sem desconto. Margem por item, snapshot e revalidação. Uso permanente na aprovação, ledger por pedido e comprador na mesma transação de reserva. Cancelamento/devolução não devolve utilização nesta versão. Quotas não garantidas na cotação ou solicitação. CI e testes específicos pendentes. Gate preservado.

@@ -1,3 +1,4 @@
+import {codigoCupomDto} from './cupom-portal-regras';
 import {expandirCombo,exigirComposicaoCombo} from './combo-portal-regras';
 import type {SelecaoCombo,LinhaCombo} from './combo-portal-regras';
 import {BadRequestException,ConflictException,Injectable,NotFoundException} from '@nestjs/common';
@@ -43,6 +44,26 @@ export class ComercialService {
   const precos=[];
   for(const linha of linhas)precos.push({...await this.calcular(tx,e,{...linha,tabelaId,descontoPercentual:p.descontoBps/100}),combo});
   return {combo,linhas,precos};
+ }
+ async calcularCupomPortal(tx:Tx,e:number,tabelaId:string,compradorId:string,codigo:string,linhas:{produtoId:number;embalagemId?:string|null;quantidade:number}[],dia=diaComercial()){
+  const v=codigoCupomDto.safeParse(codigo);
+  if(!v.success||!linhas.length)throw new BadRequestException('Cupom indisponível.');
+  const p=await tx.cupomPortalB2B.findFirst({where:{empresaId:e,tabelaId,codigo:v.data,ativo:true,inicio:{lte:dia},fim:{gte:dia}}});
+  if(!p)throw new ConflictException('Cupom indisponível.');
+  const [totalUsos,usosComprador,promocao]=await Promise.all([
+   tx.usoCupomPortalB2B.count({where:{empresaId:e,cupomId:p.id}}),
+   tx.usoCupomPortalB2B.count({where:{empresaId:e,cupomId:p.id,compradorId}}),
+   tx.promocaoPortalB2B.findFirst({where:{empresaId:e,tabelaId,produtoId:{in:linhas.map(i=>i.produtoId)},ativo:true,inicio:{lte:dia},fim:{gte:dia}},select:{id:true}})
+  ]);
+  if(totalUsos>=p.limiteTotal||usosComprador>=p.limitePorComprador||promocao)throw new ConflictException('Cupom indisponível ou incompatível com as ofertas do pedido.');
+  const ids=linhas.map(i=>i.produtoId);
+  if(new Set(ids).size!==ids.length||await tx.produto.count({where:{empresaId:e,id:{in:ids},ativo:true,portalPublicado:true,ncm:{equals:this.db.produto.fields.portalNcmRevisado},faixasPreco:{some:{empresaId:e,tabelaId,minimoUnidades:1}}}})!==ids.length)throw new ConflictException('Itens indisponíveis.');
+  const cupom={id:p.id,codigo:p.codigo,nome:p.nome,revisao:p.revisao,descontoBps:p.descontoBps,inicio:p.inicio.toISOString().slice(0,10),fim:p.fim.toISOString().slice(0,10),pedidoMinimoCentavos:p.pedidoMinimoCentavos};
+  const precos=[];
+  for(const linha of linhas)precos.push({...await this.calcular(tx,e,{...linha,embalagemId:linha.embalagemId??null,tabelaId,descontoPercentual:p.descontoBps/100}),cupom});
+  const bruto=precos.reduce((n,i)=>n.plus(i.bruto),new Prisma.Decimal(0)),total=precos.reduce((n,i)=>n.plus(i.total),new Prisma.Decimal(0)),economia=bruto.minus(total).toDecimalPlaces(2);
+  if(bruto.mul(100).lt(p.pedidoMinimoCentavos)||economia.lte(0)||total.gt('9999999999999999.99')||economia.gt('9999999999999999.99'))throw new BadRequestException('Pedido não atende às condições do cupom.');
+  return {cupom,precos,bruto,total,economia};
  }
  async duplicar(e:number,ator:string,id:string,rev:number,nome:string){return this.serial(async tx=>{
   const t=await this.tabela(tx,e,id);if(t.revisao!==rev)throw new ConflictException('Tabela alterada.');

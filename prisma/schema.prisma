@@ -1879,6 +1879,7 @@ model PedidoAtacado {
  paradasCarga ParadaCargaAtacado[]
  devolucoes DevolucaoAtacado[]
  solicitacaoPortal SolicitacaoPedidoPortal?
+ usosCupom UsoCupomPortalB2B[]
 }
 model ItemPedidoAtacado {
  id String @id @default(uuid())
@@ -2300,6 +2301,7 @@ model CompradorPortalB2B {
  sessoes SessaoCompradorPortal[]
  carrinho CarrinhoCompradorPortal?
  solicitacoesPedido SolicitacaoPedidoPortal[]
+ usosCupom UsoCupomPortalB2B[]
  @@unique([empresaId,email])
  @@unique([empresaId,id])
  @@index([empresaId,situacao,criadoEm])
@@ -2454,6 +2456,22 @@ model CupomPortalB2B {
  revisao Int @default(0)
  criadoEm DateTime @default(now())
  atualizadoEm DateTime @updatedAt
+ usos UsoCupomPortalB2B[]
+ @@unique([empresaId,id],map:"CupomPortalB2B_empresa_id_key")
  @@unique([empresaId,codigo],map:"CupomPortalB2B_codigo_key")
  @@index([empresaId,tabelaId,ativo,inicio,fim],map:"CupomPortalB2B_vigencia_idx")
+}
+
+model UsoCupomPortalB2B {
+ empresaId Int
+ pedidoId String
+ cupomId String
+ compradorId String
+ pedido PedidoAtacado @relation(fields:[empresaId,pedidoId],references:[empresaId,id],onDelete:Restrict,map:"UsoCupomPortalB2B_pedido_fk")
+ cupom CupomPortalB2B @relation(fields:[empresaId,cupomId],references:[empresaId,id],onDelete:Restrict,map:"UsoCupomPortalB2B_cupom_fk")
+ comprador CompradorPortalB2B @relation(fields:[empresaId,compradorId],references:[empresaId,id],onDelete:Restrict,map:"UsoCupomPortalB2B_comprador_fk")
+ desconto Decimal @db.Decimal(18,2)
+ criadoEm DateTime @default(now())
+ @@id([empresaId,pedidoId])
+ @@index([empresaId,cupomId,compradorId],map:"UsoCupomPortalB2B_limites_idx")
 }

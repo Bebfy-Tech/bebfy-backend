@@ -1,3 +1,5 @@
+import {cupomSnapshotDto,mesmoCupom} from './cupom-portal-regras';
+import type {CupomSnapshot} from './cupom-portal-regras';
 import {selecaoComboDto} from './combo-portal-regras';
 import type {SelecaoCombo} from './combo-portal-regras';
 import {notificarPedidoPortal} from './notificacoes-portal-regras';
@@ -14,33 +16,35 @@ import type {OrcamentoDto} from './pedidos.dto';
 import {calcularEntregaPortalTx,snapshotEntregaPortal,confirmarVagaRetiradaTx,exigirDepositoRetiradaTx} from './portal-b2b-entrega.service';
 type Tx=Prisma.TransactionClient;
 const json=(x:unknown):Prisma.InputJsonValue=>JSON.parse(JSON.stringify(x));
-type ItemSnapshot={produtoId:number;produtoNome:string;embalagemId:string|null;embalagemNome:string;quantidade:number;fator:number;unidades:number;total:string;precoUnitario:string;descontoPercentual:string;combo?:SelecaoCombo & {nome:string;descontoBps:number;inicio:string;fim:string};promocao?:{id:string;revisao:number;nome:string;descontoBps:number;inicio:string;fim:string}};
+type ItemSnapshot={produtoId:number;produtoNome:string;embalagemId:string|null;embalagemNome:string;quantidade:number;fator:number;unidades:number;total:string;precoUnitario:string;descontoPercentual:string;cupom?:CupomSnapshot;combo?:SelecaoCombo & {nome:string;descontoBps:number;inicio:string;fim:string};promocao?:{id:string;revisao:number;nome:string;descontoBps:number;inicio:string;fim:string}};
 @Injectable()
 export class PedidosService{
  constructor(private readonly db:PrismaService,private readonly comercial:ComercialService){}
  private async permitido(tx:Tx,e:number){const m=await consultarModulos(tx,e);if(!m.PEDIDOS_ATACADO)throw new ForbiddenException('Pedidos de atacado indisponíveis.');return m}
  private async perfil(tx:Tx,e:number,id:string){const p=await tx.perfilClienteB2B.findFirst({where:{empresaId:e,id,ativo:true,cliente:{ativo:true}},include:{cliente:{select:{nome:true}},vendedor:{include:{funcionario:{select:{nome:true,ativo:true}}}}}});if(!p||!p.tabelaId)throw new BadRequestException('Perfil ativo com tabela de preços é obrigatório.');if(p.vendedorId&&(!p.vendedor?.ativo||!p.vendedor.funcionario.ativo))throw new BadRequestException('Vendedor vinculado indisponível.');return p}
- private async calcular(tx:Tx,e:number,d:OrcamentoDto,portal=false,diaPreco=diaComercial(),selecao:SelecaoCombo|null=null){
+ private async calcular(tx:Tx,e:number,d:OrcamentoDto,portal=false,diaPreco=diaComercial(),selecao:SelecaoCombo|null=null,cupom?:{codigo:string;compradorId:string}){
   const m=await this.permitido(tx,e),p=await this.perfil(tx,e,d.perfilId);
   if(new Set(d.itens.map(i=>i.produtoId)).size!==d.itens.length)throw new BadRequestException('Informe cada produto uma única vez.');
   const validadeAte=dataComercial(d.validadeAte),hoje=diaComercial();
   if(validadeAte<hoje||validadeAte.getTime()>hoje.getTime()+90*86400000)throw new BadRequestException('Validade deve estar entre hoje e 90 dias.');
   if(d.pagamento==='PRAZO'&&(!m.CREDITO_B2B||p.prazoDias<1))throw new BadRequestException('Venda a prazo indisponível.');
+  if(cupom&&(!portal||selecao))throw new BadRequestException('Cupom incompatível com combo.');
+  const calculoCupom=cupom?await this.comercial.calcularCupomPortal(tx,e,p.tabelaId!,cupom.compradorId,cupom.codigo,d.itens,diaPreco):null;
   const calculoCombo=portal&&selecao?await this.comercial.calcularComboPortal(tx,e,p.tabelaId!,selecao,diaPreco,d.itens.map(i=>({produtoId:i.produtoId,embalagemId:i.embalagemId??null,quantidade:i.quantidade}))):null;
-  const itens=[] as (Awaited<ReturnType<ComercialService['calcularPortal']>>&{combo?:NonNullable<typeof calculoCombo>['combo']})[];
-  if(calculoCombo)itens.push(...calculoCombo.precos);else for(const item of d.itens)itens.push(portal?await this.comercial.calcularPortal(tx,e,{produtoId:item.produtoId,embalagemId:item.embalagemId,quantidade:item.quantidade,tabelaId:p.tabelaId!},diaPreco):await this.comercial.calcular(tx,e,{...item,tabelaId:p.tabelaId!}));
+  const itens=[] as (Awaited<ReturnType<ComercialService['calcularPortal']>>&{combo?:NonNullable<typeof calculoCombo>['combo'];cupom?:CupomSnapshot})[];
+  if(calculoCupom)itens.push(...calculoCupom.precos);else if(calculoCombo)itens.push(...calculoCombo.precos);else for(const item of d.itens)itens.push(portal?await this.comercial.calcularPortal(tx,e,{produtoId:item.produtoId,embalagemId:item.embalagemId,quantidade:item.quantidade,tabelaId:p.tabelaId!},diaPreco):await this.comercial.calcular(tx,e,{...item,tabelaId:p.tabelaId!}));
   const total=itens.reduce((v,i)=>v.plus(i.total),new Prisma.Decimal(0));
   if(total.lt(p.pedidoMinimo)||total.gt('9999999999999999.99'))throw new BadRequestException('Total fora dos limites comerciais.');
   const endereco=d.enderecoId?await tx.enderecoClienteB2B.findFirst({where:{empresaId:e,perfilId:p.id,id:d.enderecoId,ativo:true}}):null;
   if(d.enderecoId&&!endereco)throw new BadRequestException('Endereço de entrega indisponível para este cliente.');
-  const condicoes={...(calculoCombo?{comboPortal:calculoCombo.combo}:{}),enderecoId:endereco?.id??null,enderecoNome:endereco?.nome??null,clienteId:p.clienteId,clienteNome:p.cliente.nome,tabelaId:p.tabelaId,tabelaRevisao:itens[0].tabelaRevisao,perfilRevisao:p.revisao,vendedorId:p.vendedorId,vendedorNome:p.vendedor?.funcionario.nome??null,comissaoPercentual:p.vendedor?.comissaoPercentual.toString()??'0',pagamento:d.pagamento,prazoDias:d.pagamento==='PRAZO'?p.prazoDias:0,enderecoEntrega:endereco?.endereco??p.enderecoEntrega,pedidoMinimo:p.pedidoMinimo.toString()};
+  const condicoes={...(calculoCupom?{cupomPortal:calculoCupom.cupom}:{}),...(calculoCombo?{comboPortal:calculoCombo.combo}:{}),enderecoId:endereco?.id??null,enderecoNome:endereco?.nome??null,clienteId:p.clienteId,clienteNome:p.cliente.nome,tabelaId:p.tabelaId,tabelaRevisao:itens[0].tabelaRevisao,perfilRevisao:p.revisao,vendedorId:p.vendedorId,vendedorNome:p.vendedor?.funcionario.nome??null,comissaoPercentual:p.vendedor?.comissaoPercentual.toString()??'0',pagamento:d.pagamento,prazoDias:d.pagamento==='PRAZO'?p.prazoDias:0,enderecoEntrega:endereco?.endereco??p.enderecoEntrega,pedidoMinimo:p.pedidoMinimo.toString()};
   // Snapshot contains the negotiated price; costs never enter the customer-facing document.
   const linhas=itens.map(({custoTotal,margemPercentual,...i})=>i);
   return {perfilId:p.id,validadeAte,itens:json(linhas),condicoes:json(condicoes),total,observacao:d.observacao};
  }
  // Internal transaction helpers for the portal. Never accept precomputed values from HTTP.
- async calcularSolicitacaoPortalTx(tx:Tx,e:number,d:OrcamentoDto,modalidade?:'ENTREGA'|'RETIRADA',horarioRetiradaSolicitado?:string,diaPreco=diaComercial(),selecao:SelecaoCombo|null=null){
-  const dados=await this.calcular(tx,e,d,true,diaPreco,selecao);
+ async calcularSolicitacaoPortalTx(tx:Tx,e:number,d:OrcamentoDto,modalidade?:'ENTREGA'|'RETIRADA',horarioRetiradaSolicitado?:string,diaPreco=diaComercial(),selecao:SelecaoCombo|null=null,cupom?:{codigo:string;compradorId:string}){
+  const dados=await this.calcular(tx,e,d,true,diaPreco,selecao,cupom);
   if(modalidade){
    const endereco=d.enderecoId?await tx.enderecoClienteB2B.findFirst({where:{empresaId:e,perfilId:d.perfilId,id:d.enderecoId,ativo:true},select:{endereco:true,cep:true}}):null;
    const entregaPortal=await calcularEntregaPortalTx(tx,e,modalidade,endereco,dados.total,horarioRetiradaSolicitado);
@@ -132,9 +136,9 @@ export class PedidosService{
    const dep=await escolherDeposito(tx,e,a,'VENDER',d.depositoId);
    await tx.$queryRaw`SELECT "id" FROM "Deposito" WHERE "empresaId"=${e} AND "id"=${dep.id} FOR UPDATE`;
    const reservaAte=new Date(Date.now()+d.horas*3600000);
-   const origemPortal=await tx.solicitacaoPedidoPortal.findUnique({where:{empresaId_pedidoId:{empresaId:e,pedidoId:p.id}},select:{comprador:{select:{situacao:true,perfilId:true}}}});
+   const origemPortal=await tx.solicitacaoPedidoPortal.findUnique({where:{empresaId_pedidoId:{empresaId:e,pedidoId:p.id}},select:{compradorId:true,comprador:{select:{situacao:true,perfilId:true}}}});
    if(origemPortal&&(origemPortal.comprador.situacao!=='ATIVO'||origemPortal.comprador.perfilId!==p.perfilId))throw new ConflictException('Comprador do portal indisponível.');
-   const condPortal=p.condicoes as {comboPortal?:unknown;entregaPortal?:unknown;enderecoId?:string|null;agendaRetiradaConfirmada?:string};
+   const condPortal=p.condicoes as {cupomPortal?:unknown;comboPortal?:unknown;entregaPortal?:unknown;enderecoId?:string|null;agendaRetiradaConfirmada?:string};
    if(origemPortal&&condPortal.entregaPortal!==undefined){
     const snap=snapshotEntregaPortal.parse(condPortal.entregaPortal);
     const endereco=condPortal.enderecoId?await tx.enderecoClienteB2B.findFirst({where:{empresaId:e,perfilId:p.perfilId,id:condPortal.enderecoId,ativo:true},select:{endereco:true,cep:true}}):null;
@@ -155,6 +159,10 @@ export class PedidosService{
     }
    }
    const rawCombo=condPortal.comboPortal as ItemSnapshot['combo'];
+   const snapCupom=condPortal.cupomPortal===undefined?null:cupomSnapshotDto.safeParse(condPortal.cupomPortal);
+   if(snapCupom&&(!snapCupom.success||!origemPortal||rawCombo))throw new ConflictException('Cupom inválido.');
+   const cupomAtual=snapCupom?.success&&origemPortal?await this.comercial.calcularCupomPortal(tx,e,tabela.id,origemPortal.compradorId,snapCupom.data.codigo,p.itens.map(i=>{const s=i.snapshot as unknown as ItemSnapshot;return {produtoId:i.produtoId,embalagemId:s.embalagemId,quantidade:s.quantidade}})):null;
+   if(cupomAtual&&(!snapCupom?.success||!mesmoCupom(cupomAtual.cupom,snapCupom.data)))throw new ConflictException('Cupom alterado. Gere nova solicitação.');
    const parsed=rawCombo?selecaoComboDto.safeParse({id:rawCombo.id,revisao:rawCombo.revisao,quantidade:rawCombo.quantidade}):null;
    if(rawCombo&&(!origemPortal||!parsed?.success))throw new ConflictException('Seleção de combo inválida.');
    const comboAtual=parsed?.success?await this.comercial.calcularComboPortal(tx,e,tabela.id,parsed.data,diaComercial(),p.itens.map(i=>{const s=i.snapshot as unknown as ItemSnapshot;return {produtoId:i.produtoId,embalagemId:s.embalagemId,quantidade:s.quantidade}})):null;
@@ -167,8 +175,11 @@ export class PedidosService{
     const atualCombo=comboAtual?.precos.find(x=>x.produtoId===i.produtoId);
     if(comboAtual&&(!atualCombo||!snap.combo||snap.promocao||snap.combo.id!==atualCombo.combo.id||snap.combo.revisao!==atualCombo.combo.revisao||snap.combo.quantidade!==atualCombo.combo.quantidade||snap.combo.descontoBps!==atualCombo.combo.descontoBps))throw new ConflictException('Componente do combo alterado.');
     if(!comboAtual&&snap.combo)throw new ConflictException('Composição de combo indisponível.');
-    const atualPortal=origemPortal&&!comboAtual?await this.comercial.calcularPortal(tx,e,entrada):null;
-    const atual=atualCombo??atualPortal??await this.comercial.calcular(tx,e,{...entrada,descontoPercentual:Number(snap.descontoPercentual)});
+    const atualCupom=cupomAtual?.precos.find(x=>x.produtoId===i.produtoId);
+    if(cupomAtual&&(!atualCupom||!snap.cupom||snap.promocao||snap.combo||!mesmoCupom(atualCupom.cupom,snap.cupom)))throw new ConflictException('Cupom do item alterado.');
+    if(!cupomAtual&&snap.cupom)throw new ConflictException('Cupom do item indisponível.');
+    const atualPortal=origemPortal&&!comboAtual&&!cupomAtual?await this.comercial.calcularPortal(tx,e,entrada):null;
+    const atual=atualCupom??atualCombo??atualPortal??await this.comercial.calcular(tx,e,{...entrada,descontoPercentual:Number(snap.descontoPercentual)});
     if(origemPortal){const promo=atualPortal?.promocao;if(!!promo!==!!snap.promocao||promo&&snap.promocao&&(promo.id!==snap.promocao.id||promo.revisao!==snap.promocao.revisao||promo.nome!==snap.promocao.nome||promo.descontoBps!==snap.promocao.descontoBps||promo.inicio!==snap.promocao.inicio||promo.fim!==snap.promocao.fim))throw new ConflictException('Promoção alterada ou encerrada. Gere nova solicitação.');}
     if(atual.unidades!==i.unidades||!atual.total.eq(i.total))throw new ConflictException('Preço ou embalagem alterados.');
     const where={empresaId:e,depositoId:dep.id,produtoId:i.produtoId};
@@ -180,6 +191,7 @@ export class PedidosService{
     const upd=await tx.saldoDeposito.updateMany({where:{...where,quantidade:saldo.quantidade,reservada:saldo.reservada,avariada:saldo.avariada,quarentena:saldo.quarentena},data:{reservada:{increment:i.unidades}}});
     if(upd.count!==1)throw new ConflictException('Saldo alterado. Atualize o pedido.');
    }
+   if(cupomAtual&&origemPortal)await tx.usoCupomPortalB2B.create({data:{empresaId:e,pedidoId:p.id,cupomId:cupomAtual.cupom.id,compradorId:origemPortal.compradorId,desconto:cupomAtual.economia}});
    const atual=await tx.pedidoAtacado.update({where:{id},data:{status:'RESERVADO',depositoId:dep.id,reservaAte,revisao:{increment:1}},include:{itens:true}});
    await this.comercial.audit(tx,e,a,'PedidoAtacado',id,'APROVAR_RESERVAR',{depositoId:dep.id,reservaAte,itens:p.itens.map(i=>({produtoId:i.produtoId,unidades:i.unidades}))});
    await notificarPedidoPortal(tx,e,id,atual.revisao,'PEDIDO_APROVADO');
